@@ -22,7 +22,7 @@
 
 1. **安装**：Settings → Plugins → Marketplace 搜索 "DeepSeek Harness"，安装后重启 IDE。
 2. **打开**：点击右侧工具窗口栏的蓝色六边形图标，或 **Tools → DeepSeek Harness**。
-3. **连接**：若本机已运行 `dsh web`（默认 http://127.0.0.1:3080）会自动连接；否则点 ▶ 启动（需 Node.js 18+，首次运行自动安装 DeepSeek Harness）。
+3. **连接**：若本机已运行 `dsh web`（默认 http://127.0.0.1:3080）会自动连接；否则点 ▶ 启动（需 Node.js 22.19.0+，首次运行自动安装 DeepSeek Harness）。
 4. **配置模型**：在 Harness 界面 **Settings → Models** 填入你的 API Key（如 DeepSeek 官方 Key）。
 5. **开用**：新建会话、选择模型，开始对话/写代码。
 
@@ -31,6 +31,6 @@
 - **Tools → DeepSeek Harness**：IDE 主题、端口、工作目录、`DSH_HOME`。
 - **Harness 网页 → 通用设置**：背景图与浮层透明度（0.3.0）。
 
-**环境要求**：Android Studio 2023.1+ / IntelliJ IDEA 2023.1+；仅自动启动服务器时需要 Node.js 18+。
+**环境要求**：Android Studio 2023.1+ / IntelliJ IDEA 2023.1+；仅自动启动服务器时需要 Node.js 22.19.0+。
 
 DeepSeek Harness 是 DeepSeek 的开源编码智能体框架；本插件只是它的 IDE 入口。

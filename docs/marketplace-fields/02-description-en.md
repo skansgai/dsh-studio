@@ -22,7 +22,7 @@ Open the **DeepSeek Harness** web UI right inside **Android Studio** / **Intelli
 
 1. **Install**: Settings → Plugins → Marketplace, search "DeepSeek Harness", install and restart the IDE.
 2. **Open**: click the blue hexagon icon on the right tool-window bar, or go to **Tools → DeepSeek Harness**.
-3. **Connect**: it auto-connects if a `dsh web` server is already running (default http://127.0.0.1:3080). If not, click ▶ to start one — this requires Node.js 18+ and installs DeepSeek Harness automatically on first run.
+3. **Connect**: it auto-connects if a `dsh web` server is already running (default http://127.0.0.1:3080). If not, click ▶ to start one — this requires Node.js 22.19.0+ and installs DeepSeek Harness automatically on first run.
 4. **Configure the model**: inside the Harness UI open **Settings → Models** and add your API key (e.g. a DeepSeek API key).
 5. **Go**: create a session, pick a model, and start chatting / coding.
 
@@ -31,6 +31,6 @@ Open the **DeepSeek Harness** web UI right inside **Android Studio** / **Intelli
 - **Tools → DeepSeek Harness**: IDE theme, port, working directory, `DSH_HOME`.
 - **Harness web UI → 通用设置**: background image & overlay opacity (0.3.0).
 
-**Requirements**: Android Studio 2023.1+ / IntelliJ IDEA 2023.1+; Node.js 18+ is needed only for the automatic server start.
+**Requirements**: Android Studio 2023.1+ / IntelliJ IDEA 2023.1+; Node.js 22.19.0+ is needed only for the automatic server start.
 
 DeepSeek Harness is DeepSeek's open-source coding agent framework; this plugin is just an IDE entry point for it.

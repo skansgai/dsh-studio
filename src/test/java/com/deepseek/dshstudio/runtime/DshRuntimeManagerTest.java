@@ -1,5 +1,7 @@
 package com.deepseek.dshstudio.runtime;
 
+import com.deepseek.dshstudio.util.DshUtil;
+import org.junit.Assume;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
@@ -143,6 +145,42 @@ public class DshRuntimeManagerTest {
             }
         } catch (Exception ignored) {
             // 尽力而为
+        }
+    }
+
+    /**
+     * 生产链路：node.exe 自己解包，跳过 zip slip，且写出的文件内容与 zip 一致
+     * （DLP 环境下只有 node 写出的 .js/.json 才能被 node 读回明文）。
+     */
+    @Test
+    public void extractZipWithNodeWritesPlainFiles() throws Exception {
+        Assume.assumeTrue("未安装 Node.js", DshUtil.isNodeAvailable());
+        Path dir = Files.createTempDirectory("dsh-node-unzip");
+        Path zip = dir.resolve("sample.zip");
+        Path dest = dir.resolve("out");
+        try {
+            try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(zip))) {
+                zos.putNextEntry(new ZipEntry("../escaped.txt"));
+                zos.write("pwned".getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+                zos.putNextEntry(new ZipEntry("ok.txt"));
+                zos.write("ok".getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+                zos.putNextEntry(new ZipEntry(DshRuntimeManager.DSH_ENTRY));
+                zos.write("#!/usr/bin/env node\n".getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+                zos.putNextEntry(new ZipEntry(DshRuntimeManager.DSH_PACKAGE));
+                zos.write("{\"name\":\"@deepseek-ai/dsh\",\"version\":\"0.2.1-rc.5\"}"
+                        .getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+            }
+            DshRuntimeManager.extractZipWithNode(zip, dest, 3, null);
+            assertEquals("ok", Files.readString(dest.resolve("ok.txt"), StandardCharsets.UTF_8));
+            assertTrue(Files.isRegularFile(dest.resolve(DshRuntimeManager.DSH_ENTRY)));
+            assertTrue(Files.isRegularFile(dest.resolve(DshRuntimeManager.DSH_PACKAGE)));
+            assertTrue(!Files.exists(dir.resolve("escaped.txt")));
+        } finally {
+            deleteQuietly(dir);
         }
     }
 }

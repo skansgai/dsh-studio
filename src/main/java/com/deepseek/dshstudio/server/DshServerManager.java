@@ -1,12 +1,15 @@
 package com.deepseek.dshstudio.server;
 
 import com.deepseek.dshstudio.DshStudioConstants;
+import com.deepseek.dshstudio.approval.DshIdeApprovalBridge;
+import com.deepseek.dshstudio.approval.DshIdeApprovalServer;
 import com.deepseek.dshstudio.runtime.DshNodeChecker;
 import com.deepseek.dshstudio.runtime.DshRuntimeManager;
 import com.deepseek.dshstudio.runtime.DshRuntimeMode;
 import com.deepseek.dshstudio.settings.DshProjectSettings;
 import com.deepseek.dshstudio.settings.DshSettingsState;
 import com.deepseek.dshstudio.settings.DshSettingsTopics;
+import com.deepseek.dshstudio.ui.DshIdeNotifications;
 import com.deepseek.dshstudio.util.DshUtil;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationAction;
@@ -26,6 +29,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -70,11 +74,19 @@ public final class DshServerManager implements Disposable {
     private volatile boolean startAttempted;
     @Nullable
     private volatile Process process;
+
+    /** 动态选出的系统 dsh 版本启动失败时，只允许自动退回钉版本重试一次。 */
+    private boolean systemFallbackRetried;
     /** dsh 启动输出中捕获的浏览器鉴权 token（形如 ?token=xxx），供 DshApiClient 交换 Cookie。 */
     @Nullable
     private volatile String launchToken;
     /** 本次"复用外部实例"是否已经提示过（避免每次探测都弹一次）。 */
     private volatile boolean staleWarned;
+    /** 与本项目 dsh 子进程绑定的 IDE 回环审批服务（仅启用文件改动确认时存在）。 */
+    @Nullable
+    private volatile DshIdeApprovalServer approvalServer;
+    /** 长任务完成通知的轮询器（随本服务生命周期启停）。 */
+    private final DshSessionCompletionWatcher completionWatcher;
 
     /**
      * 项目关闭时是否保留本插件拉起的进程。
@@ -88,6 +100,8 @@ public final class DshServerManager implements Disposable {
     private DshServerManager(@NotNull Project project) {
         this.project = project;
         this.keepProcessOnDispose = readKeepProcessSetting();
+        this.completionWatcher = new DshSessionCompletionWatcher(project);
+        this.completionWatcher.start();
         // 设置页在应用总线上广播变更；用户中途改了开关也能立刻生效
         ApplicationManager.getApplication().getMessageBus()
                 .connect(this)
@@ -182,7 +196,9 @@ public final class DshServerManager implements Disposable {
             notifyBalloon("无法启动 DeepSeek Harness 服务器",
                     StringUtil.escapeXmlEntities(message)
                             + "<br>详见工具窗口的 Server Log 面板。",
-                    NotificationType.ERROR);
+                    NotificationType.ERROR,
+                    "打开工具窗口",
+                    () -> DshIdeNotifications.openToolWindow(project));
             setState(ServerState.FAILED);
         }
     }
@@ -199,8 +215,8 @@ public final class DshServerManager implements Disposable {
             return;
         }
 
-        // 运行时准备刻意放在锁外：首次使用需要下载并解包运行时（约 41 MB / 1.8 万文件，
-        // 可能几十秒并弹出进度框），期间不该占着 lock 让其它线程干等。
+        // 运行时准备刻意放在锁外：首次使用需要下载并解包运行时（当前约 160~270 MB / 数万文件，
+        // 可能几分钟并弹出进度框），期间不该占着 lock 让其它线程干等。
         try {
             DshRuntimeManager.getInstance()
                     .prepare(project, DshRuntimeMode.fromId(settings.runtimeMode));
@@ -208,7 +224,9 @@ public final class DshServerManager implements Disposable {
             String reason = String.valueOf(e.getMessage());
             appendLog("[dsh] 运行时准备失败: " + reason + "\n");
             notifyBalloon("无法启动 DeepSeek Harness 服务器",
-                    StringUtil.escapeXmlEntities(reason), NotificationType.WARNING);
+                    StringUtil.escapeXmlEntities(reason), NotificationType.WARNING,
+                    "打开工具窗口",
+                    () -> DshIdeNotifications.openToolWindow(project));
             setState(ServerState.FAILED);
             return;
         }
@@ -221,7 +239,9 @@ public final class DshServerManager implements Disposable {
             appendLog("[dsh] 找不到可用端口，启动中止。\n");
             notifyBalloon("无法启动 DeepSeek Harness 服务器",
                     "本机没有可用的回环端口（期望端口与系统分配都失败了）。",
-                    NotificationType.ERROR);
+                    NotificationType.ERROR,
+                    "打开工具窗口",
+                    () -> DshIdeNotifications.openToolWindow(project));
             startAttempted = true;
             setState(ServerState.FAILED);
             return;
@@ -273,80 +293,173 @@ public final class DshServerManager implements Disposable {
             }
             String workdir = DshUtil.resolveWorkingDirectory(settings, projectSettings);
             try {
-                ProcessBuilder pb = new ProcessBuilder(command);
-                pb.directory(new File(workdir));
-                pb.redirectErrorStream(true);
-                pb.environment().put("DSH_HOME",
-                        DshRuntimeManager.getInstance().resolveDshHome(settings));
-                appendLog("$ " + String.join(" ", command) + "   (cwd: " + workdir + ")\n");
-                launchToken = null;
-                Process p = pb.start();
-                process = p;
-                startAttempted = true;
-                setState(ServerState.STARTING);
-
-                // 输出流 → 日志（顺带捕获 launch token）
-                ApplicationManager.getApplication().executeOnPooledThread(() -> {
-                    try (BufferedReader reader = new BufferedReader(
-                            new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
-                        String line;
-                        while ((line = reader.readLine()) != null) {
-                            appendLog(line + "\n");
-                            captureLaunchToken(line);
-                        }
-                    } catch (IOException ignored) {
-                        // 进程结束
-                    }
-                });
-
-                // 进程退出 → 更新状态
-                ApplicationManager.getApplication().executeOnPooledThread(() -> {
-                    try {
-                        int code = p.waitFor();
-                        appendLog("\n[dsh] 进程已退出，退出码 " + code + "\n");
-                        if (process == p) {
-                            probe();
-                        }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                    }
-                });
-
-                // 看门狗：启动期间主动探测就绪（否则状态机会一直停在 STARTING，
-                // 导致"发送代码"等需要等待就绪的功能永远等不到 RUNNING）
-                ApplicationManager.getApplication().executeOnPooledThread(() -> {
-                    long deadline = System.currentTimeMillis() + DshStudioConstants.START_WATCHDOG_MS;
-                    while (System.currentTimeMillis() < deadline
-                            && state == ServerState.STARTING
-                            && isManagedProcessAlive()) {
-                        probe(); // 探测到可达会把 state 置为 RUNNING
-                        if (state == ServerState.RUNNING) {
-                            return;
-                        }
-                        try {
-                            Thread.sleep(DshStudioConstants.HEALTH_POLL_MS);
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                            return;
-                        }
-                    }
-                    if (state == ServerState.STARTING && !reachable) {
-                        appendLog("[dsh] 等待服务器就绪超时（" + (DshStudioConstants.START_WATCHDOG_MS / 1000) + "s），请查看上方日志。\n");
-                        setState(ServerState.FAILED);
-                    }
-                });
+                launchProcess(command, workdir, settings);
             } catch (IOException e) {
                 appendLog("[dsh] 启动失败: " + e.getMessage() + "\n");
                 if (!DshUtil.isNodeAvailable()) {
-                    appendLog("[dsh] 提示：未检测到 Node.js。请安装 Node.js 18+，或在设置中自定义启动命令。\n");
+                    appendLog("[dsh] 提示：未检测到 Node.js。请安装 Node.js " + DshStudioConstants.MIN_NODE_VERSION + " 或更高，或在设置中自定义启动命令。\n");
                 }
                 notifyBalloon("启动 DeepSeek Harness 服务器失败",
                         "无法执行启动命令，详见工具窗口的 Server Log 面板。<br>" +
                                 "常见原因：Node.js 未安装、端口被占用、或自定义命令有误。",
-                        NotificationType.ERROR);
+                        NotificationType.ERROR,
+                        "打开工具窗口",
+                        () -> DshIdeNotifications.openToolWindow(project));
                 startAttempted = true;
                 setState(ServerState.FAILED);
             }
+        }
+    }
+
+    /** 拉起 dsh 进程，挂上日志 reader、退出监听与就绪看门狗。 */
+    private void launchProcess(@NotNull List<String> command, @NotNull String workdir,
+                               @NotNull DshSettingsState settings) throws IOException {
+        List<String> effectiveCommand = command;
+        if (settings.approveFileChanges && isWebCommand(command)) {
+            try {
+                java.nio.file.Path patch = DshIdeApprovalBridge.ensureBridge();
+                disposeApprovalServer();
+                approvalServer = DshIdeApprovalServer.start(project);
+                effectiveCommand = DshIdeApprovalBridge.withApprovalPatch(
+                        command, patch.toString());
+                appendLog("[审批] 已启用 IDE 原生 Diff 审查：在工具窗口「文件审批」确认后放行，超时自动拒绝。\n");
+            } catch (Exception e) {
+                disposeApprovalServer();
+                appendLog("[审批] 启用失败，本次未启用 IDE Diff 审查: " + e.getMessage() + "\n");
+            }
+        }
+        ProcessBuilder pb = new ProcessBuilder(effectiveCommand);
+        pb.directory(new File(workdir));
+        pb.redirectErrorStream(true);
+        pb.environment().put("DSH_HOME",
+                DshRuntimeManager.getInstance().resolveDshHome(settings));
+        DshIdeApprovalServer approval = approvalServer;
+        if (approval != null) {
+            pb.environment().put("DSH_IDE_APPROVAL_URL", approval.url());
+            pb.environment().put("DSH_IDE_APPROVAL_TOKEN", approval.token());
+        }
+        appendLog("$ " + String.join(" ", effectiveCommand) + "   (cwd: " + workdir + ")\n");
+        final List<String> launchCommand = effectiveCommand;
+        launchToken = null;
+        Process p = pb.start();
+        process = p;
+        startAttempted = true;
+        setState(ServerState.STARTING);
+
+        // 输出流 → 日志（顺带捕获 launch token）
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    appendLog(line + "\n");
+                    captureLaunchToken(line);
+                }
+            } catch (IOException ignored) {
+                // 进程结束
+            }
+        });
+
+        // 进程退出 → 更新状态；动态选出的系统 dsh 若启动即失败，自动退回已验证钉版本一次
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            try {
+                int code = p.waitFor();
+                appendLog("\n[dsh] 进程已退出，退出码 " + code + "\n");
+                if (process == p && code != 0
+                        && retryWithPinnedSystemDsh(launchCommand, workdir, settings)) {
+                    return;
+                }
+                if (process == p) {
+                    probe();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+
+        // 看门狗：启动期间主动探测就绪（否则状态机会一直停在 STARTING，
+        // 导致"发送代码"等需要等待就绪的功能永远等不到 RUNNING）
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            long deadline = System.currentTimeMillis() + DshStudioConstants.START_WATCHDOG_MS;
+            while (System.currentTimeMillis() < deadline
+                    && state == ServerState.STARTING
+                    && isManagedProcessAlive()) {
+                probe(); // 探测到可达会把 state 置为 RUNNING
+                if (state == ServerState.RUNNING) {
+                    return;
+                }
+                try {
+                    Thread.sleep(DshStudioConstants.HEALTH_POLL_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+            if (state == ServerState.STARTING && !reachable) {
+                appendLog("[dsh] 等待服务器就绪超时（" + (DshStudioConstants.START_WATCHDOG_MS / 1000)
+                        + "s），请查看上方日志。\n"
+                        + "[dsh] 若仍在首次通过 npx 下载 dsh，进程尚未被结束；等端口就绪后会自动切换为已连接，"
+                        + "也可稍后点「刷新」重新探测。\n");
+                setState(ServerState.FAILED);
+            }
+        });
+    }
+
+    /** 工具窗口注册审批展示回调；返回 {@code null} 表示本次启动未启用 IDE 审批。 */
+    @Nullable
+    public DshIdeApprovalServer getApprovalServer() {
+        return approvalServer;
+    }
+
+    private static boolean isWebCommand(@NotNull List<String> command) {
+        for (String token : command) {
+            if ("web".equals(token)) return true;
+        }
+        return false;
+    }
+
+    private void disposeApprovalServer() {
+        DshIdeApprovalServer server = approvalServer;
+        approvalServer = null;
+        if (server != null) {
+            server.dispose();
+        }
+    }
+
+    /**
+     * 仅当本次启动用的是「Node 感知动态选出的系统 dsh」且进程非零退出时，
+     * 自动换回已验证钉版本（如上游依赖漂移导致插件树加载失败）重试一次。
+     *
+     * @return 是否已发起重试
+     */
+    private boolean retryWithPinnedSystemDsh(@NotNull List<String> failedCommand,
+                                             @NotNull String workdir,
+                                             @NotNull DshSettingsState settings) {
+        if (systemFallbackRetried || failedCommand.size() < 3) {
+            return false;
+        }
+        String first = failedCommand.get(0).toLowerCase(java.util.Locale.ROOT);
+        if (!first.endsWith("npx") && !first.endsWith("npx.cmd")) {
+            return false;
+        }
+        String pinned = "@deepseek-ai/dsh@" + DshRuntimeManager.SYSTEM_DSH_PACKAGE;
+        String used = failedCommand.get(2);
+        if (!"--yes".equals(failedCommand.get(1)) || !used.startsWith("@deepseek-ai/dsh@")
+                || pinned.equals(used)) {
+            return false;
+        }
+        systemFallbackRetried = true;
+        List<String> retry = new ArrayList<>(failedCommand);
+        retry.set(2, pinned);
+        appendLog("[dsh] 系统 dsh " + used + " 启动失败，自动退回已验证版本 "
+                + pinned + " 重试一次。\n");
+        try {
+            launchProcess(retry, workdir, settings);
+            return true;
+        } catch (IOException e) {
+            appendLog("[dsh] 退回版本仍启动失败: " + e.getMessage() + "\n");
+            setState(ServerState.FAILED);
+            return false;
         }
     }
 
@@ -443,7 +556,7 @@ public final class DshServerManager implements Disposable {
                     .createNotification("正在复用已有的 dsh 服务",
                             who + " 上已有一个 dsh 服务在运行，但<b>不是本插件启动的</b>。<br>"
                                     + "如果页面报错（例如 <code>client-modules</code> 相关错误），它很可能是 "
-                                    + "<b>npx 升级前残留的旧实例</b>——结束它后重新启动即可恢复正常。"
+                                    + "<b>npx 升级前残留的旧实例</b>——结束���后重新启动即可恢复正常。"
                                     + (launchToken == null
                                     ? "<br>另外它不在本插件管理下，拿不到 launch token，"
                                     + "页面会提示 <code>dsh web authentication required</code>；"
@@ -494,6 +607,7 @@ public final class DshServerManager implements Disposable {
         appendLog("[dsh] 正在停止服务器...\n");
         DshUtil.destroyProcessTree(p);
         process = null;
+        disposeApprovalServer();
         startAttempted = false;
         setState(ServerState.STOPPED);
     }
@@ -646,13 +760,29 @@ public final class DshServerManager implements Disposable {
     }
 
     private void notifyBalloon(String title, String content, NotificationType type) {
+        notifyBalloon(title, content, type, null, null);
+    }
+
+    /** 带动作按钮的通知（如「打开工具窗口」）；actionText 与 action 同时非空时才显示按钮。 */
+    private void notifyBalloon(String title, String content, NotificationType type,
+                               @Nullable String actionText, @Nullable Runnable action) {
         ApplicationManager.getApplication().invokeLater(() -> {
-            if (!project.isDisposed()) {
-                NotificationGroupManager.getInstance()
-                        .getNotificationGroup(DshStudioConstants.NOTIFICATION_GROUP_ID)
-                        .createNotification(title, content, type)
-                        .notify(project);
+            if (project.isDisposed()) {
+                return;
             }
+            Notification notification = NotificationGroupManager.getInstance()
+                    .getNotificationGroup(DshStudioConstants.NOTIFICATION_GROUP_ID)
+                    .createNotification(title, content, type);
+            if (actionText != null && action != null) {
+                notification.addAction(new NotificationAction(actionText) {
+                    @Override
+                    public void actionPerformed(@NotNull AnActionEvent e, @NotNull Notification n) {
+                        n.expire();
+                        action.run();
+                    }
+                });
+            }
+            notification.notify(project);
         });
     }
 
@@ -669,6 +799,8 @@ public final class DshServerManager implements Disposable {
      */
     @Override
     public void dispose() {
+        completionWatcher.stop();
+        disposeApprovalServer();
         Process p = process;
         process = null;
         if (p == null || !p.isAlive()) {

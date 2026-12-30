@@ -1,5 +1,51 @@
 # 更新日志 / Changelog
 
+## 0.3.9（2026-12-30）
+
+### 新增功能 / New features
+- **IDE 通知与直达入口 / IDE notifications with one-click jump**：审批请求到达时弹出 IDE 通知，点「查看差异」直达工具窗口「文件审批」标签页；长任务（运行超过 15 秒的会话）在后台完成时发送完成通知，正在查看 Harness 页面时不打扰，可在设置中关闭；启动失败通知新增「打开工具窗口」动作。
+  / A native IDE notification appears when an approval request arrives, with "Show diff" jumping straight to the File Approval tab. Long-running sessions that finish in the background (running for more than 15 seconds) trigger a completion notification — suppressed while you are already viewing the Harness page and toggleable in Settings. Startup failure notifications gain an "Open tool window" action.
+
+## 0.3.8（2026-12-30）
+
+### 新增功能 / New features
+- **IDE 原生 Diff 审查文件改动 / Native IDE Diff review for file changes**：agent 执行 write / edit / apply_patch / str_replace_editor 前，在工具窗口「文件审批」标签页用 IDE 原生 Diff 展示改动，支持「允许一次」「仅应用左侧」（逐处接受部分 hunk 后阻止 dsh 覆盖）与「拒绝」；120 秒超时、通道异常或无法预览时一律 fail-closed 拒绝。仅对插件启动的 dsh 实例生效，设置页可关闭，改动需重启服务器生效。
+  / Show before/after changes in a native IDE Diff tab before dsh writes, with Allow once, Apply left only (accept individual hunks and prevent dsh overwrite), and Reject. Timeouts, channel errors, and unreadable previews fail closed. Applies only to dsh processes started by the plugin; toggleable in Settings with a server restart.
+
+## 0.3.7（2026-12-30）
+
+### 新增功能 / New features
+- **一键导出诊断报告 / One-click diagnostic report export**：工具窗口「Server Log」标签页、设置页「关于」区块与 Tools 菜单均可导出单个 UTF-8 文本文件，包含 IDE 与插件版本、Node 版本、运行时来源/生效版本/可读性自检、DSH_HOME、已下载版本、项目地址与端口占用 PID、实际启动命令及最近 Server Log；所有鉴权 token 自动脱敏，可直接发给维护者。
+  / Export a single UTF-8 text report from the Server Log tab, the About section of Settings, or the Tools menu. It includes IDE/plugin/Node versions, runtime source and readability check, DSH_HOME, installed runtimes, effective URL and port owner PIDs, resolved command, and recent Server Log — with all auth tokens redacted.
+
+### 修复 / Fixes
+- **运行时解包改由 node.exe 自行完成 / Runtime extraction performed by node.exe**：企业安全软件（DLP）按进程透明加密，导致 IDE/Java 解包出的 `.js`/`.json` 被 node 读成密文、报 `ERR_INVALID_PACKAGE_CONFIG`。现在解包交给 node.exe 并做可读性与关键文件完整性自检。
+  / Enterprise DLP transparently encrypted `.js`/`.json` files written by the IDE process, so node could not read the extracted runtime. Extraction now runs inside node.exe, followed by a node-side readability check.
+- **系统 dsh（npx）回退按本机 Node 选版 / Node-aware system dsh selection**：自动从 npm 元数据挑出兼容本机 Node 的预发布版；若启动非零退出，自动退回已验证的 `0.2.1-rc.5` 重试一次，避免上游依赖漂移导致插件树加载失败。
+  / Select the highest Node-compatible prerelease from npm metadata; on non-zero startup exit, automatically retry once with the verified `0.2.1-rc.5`.
+- **修复运行时 zip 裁剪误删代码目录 / Runtime zip pruning removed a code directory**：打包规则不再误删 `node_modules/yaml/dist/doc/`；已发布的旧运行时包仍缺该目录，解包自检会明确提示并回退系统 dsh。
+  / The pruning rule no longer removes `node_modules/yaml/dist/doc/`. Previously published runtime zips still miss it; the extract check now reports this clearly and falls back to system dsh.
+- **首次启动超时放宽**：系统 dsh 首次经 npx 冷下载 dsh 与依赖实测约 140 秒，原 90 秒看门狗会把仍在下载的进程误判为失败。启动就绪等待与「发送代码」等待统一放宽到 240 秒，超时时进程不会被结束，端口就绪后自动恢复连接。
+  / The 90s startup watchdog wrongly failed while npx was still cold-downloading dsh (~140s measured). Startup and send-code readiness waits are now 240s; the process is never killed on timeout and the UI reconnects once the port is ready.
+- **文档口径对齐**：README 与设置页统一为 Node.js 22.19.0+（较新 dsh 需 Node 24+）、真实运行时体积与多项目独立实例说明。
+  / README and settings now consistently state Node.js 22.19.0+ (newer dsh needs Node 24+), actual runtime sizes, and per-project instance behavior.
+
+## 0.3.6（2026-12-30）
+
+### 修复 / Fixes
+- **修复系统 dsh（npx）回退时报 ETARGET 无法启动 / Fix system dsh (npx) fallback ETARGET**：npm 上 `@deepseek-ai/dsh` 全部为预发布版本，裸包名会让 npx 请求 `@deepseek-ai/dsh@*` 并被 npm 拒绝（No matching version found），在「已下载运行时无法被 node 读取」回退系统 dsh 时必然失败。现在显式钉死兼容 Node 22 且依赖未漂移的 `0.2.1-rc.5`。
+  / All published `@deepseek-ai/dsh` versions are prereleases, so an unpinned `npx @deepseek-ai/dsh` asks npm for `@deepseek-ai/dsh@*` and fails with `ETARGET`. The system fallback now pins `0.2.1-rc.5`, the newest rc that runs on Node 22 without broken transitive dependency drift.
+
+## 0.3.5（2026-12-29）
+
+### 修复 / Fixes
+- **国内外下载通道与超时修复 / Download timeout and domestic mirror fallback**：运行时下载连接超时从 15 秒放宽到 45 秒；官方 GitHub Release 始终优先，仅当官方连接超时或不可达时才依次回退国内加速镜像（gh-proxy.com / cdn.gh-proxy.com / ghproxy.net），失败自动清理残片重试，国外网络体验不变。
+  / Connect timeout raised from 15s to 45s. Official GitHub Releases are always tried first; domestic mirrors are used only as fallback when the official connection times out or is unreachable, so users outside China see no change.
+- **按本机 Node 版本选择兼容的运行时 / Node-aware runtime selection**：新版 dsh 要求 Node 24+，现在自动跳过本机 Node 跑不了的运行时版本，避免「下载成功却启动失败」。
+  / Newer dsh releases require Node 24+; the updater now skips runtimes incompatible with the local Node version instead of downloading a package that cannot start.
+- **下载体积提示与实际一致**：进度提示不再写死「约 41MB」，改为直接显示当前版本的真实包体积（当前约 40~270 MB，随 dsh 版本变化）。
+  / The download prompt no longer hardcodes "≈41 MB"; it now shows the actual package size of the selected runtime (about 40–270 MB depending on the dsh version).
+
 本文件记录 DeepSeek Harness Studio 的版本变更。英文条目对应中文说明，保持双语一致。
 
 ## 0.3.4（2026-10-29）
@@ -38,11 +84,11 @@
 - 卡片注入失败时会在工具窗口日志里给出原因（`no-settings-dialog` / `settings-page-mismatch` / `no-anchor` 等），便于反馈定位。
 
 ### 变更 / Changes
-- **运行时改为首次启动下载（插件包回到轻量体积）**：不再把 dsh 运行时打进插件包，首次使用复用热更新链路——从本仓库 GitHub Release 拉取当前平台约 41MB 的包，sha256 校验通过后再原子解包安装并启动。插件包体积、分发与每次小版本发布的下载成本都不受影响；访问不了 GitHub Release 的环境可在 Release 页手动下载「全平台离线包」导入。
+- **运行时改为首次启动下载（插件包回到轻量体积）**：不再把 dsh 运行时打进插件包，首次使用复用热更新链路——从本仓库 GitHub Release 拉取当前平台的运行时包（体积随 dsh 版本变化），sha256 校验通过后再原子解包安装并启动。插件包体积、分发与每次小版本发布的下载成本都不受影响；访问不了 GitHub Release 的环境可在 Release 页手动下载「全平台离线包」导入。
 - **「运行时来源」去掉「仅内置运行时」选项**：保留「自动（优先已下载运行时，回退系统 dsh）」与「仅系统 dsh（npx）」。
 
 ### 新增功能 / New features
-- **运行时热更新**：设置页可检查 dsh 新版本，发现后先问再下（约 41MB，只含本机平台），sha256 校验通过后才原子安装，下次启动生效；安装中途断网或被打断不会留下半个版本目录。
+- **运行时热更新**：设置页可检查 dsh 新版本，发现后先问再下（只含本机平台，体积随 dsh 版本变化），sha256 校验通过后才原子安装，下次启动生效；安装中途断网或被打断不会留下半个版本目录。
 - **Node.js 探测与引导**：启动前检测 Node.js，低于依赖包 engines 声明的最低版本时给出提示与安装指引（只提示、不拦截）。
 
 ### 说明 / Notes

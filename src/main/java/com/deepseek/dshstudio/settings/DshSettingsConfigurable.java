@@ -1,6 +1,7 @@
 package com.deepseek.dshstudio.settings;
 
 import com.deepseek.dshstudio.DshStudioConstants;
+import com.deepseek.dshstudio.diagnostics.DshDiagnosticReport;
 import com.deepseek.dshstudio.runtime.DshNodeChecker;
 import com.deepseek.dshstudio.runtime.DshRuntimeUpdater;
 import com.intellij.openapi.progress.ProcessCanceledException;
@@ -69,6 +70,10 @@ public final class DshSettingsConfigurable implements Configurable {
     private final JBTextField serverTokenField = new JBTextField();
     private final JCheckBox autoStartCheckBox = new JCheckBox("打开工具窗口时自动启动服务器（若尚未运行）");
     private final JCheckBox embeddedCheckBox = new JCheckBox("使用内嵌浏览器（JCEF）显示界面");
+    private final JCheckBox approveFileChangesCheckBox =
+            new JCheckBox("修改文件前在 IDE 原生 Diff 中确认（仅插件启动的实例，重启服务器后生效）");
+    private final JCheckBox notifyOnTaskCompletionCheckBox =
+            new JCheckBox("长任务在后台完成时发送 IDE 通知（运行超过 15 秒的会话结束后提醒）");
     private final JCheckBox keepProcessCheckBox =
             new JCheckBox("项目关闭后保留 dsh 服务器进程（默认关闭：随项目结束，顺带释放端口）");
     private final JComboBox<DshUiTheme> themeCombo = new JComboBox<>(DshUiTheme.values());
@@ -327,6 +332,20 @@ public final class DshSettingsConfigurable implements Configurable {
             startup.add(keepProcessCheckBox, c);
             c.gridwidth = 1;
 
+            c.gridy = r++;
+            c.gridx = 0;
+            c.gridwidth = 2;
+            c.weightx = 1;
+            startup.add(approveFileChangesCheckBox, c);
+            c.gridwidth = 1;
+
+            c.gridy = r++;
+            c.gridx = 0;
+            c.gridwidth = 2;
+            c.weightx = 1;
+            startup.add(notifyOnTaskCompletionCheckBox, c);
+            c.gridwidth = 1;
+
             addSection(box, startup);
         }
 
@@ -381,9 +400,13 @@ public final class DshSettingsConfigurable implements Configurable {
             ac.gridx = 0;
             ac.gridwidth = 2;
             ac.weightx = 1;
-            JPanel aboutBtnRow = new JPanel(new BorderLayout(8, 0));
+            JPanel aboutBtnRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
             checkUpdateButton.addActionListener(e -> checkForUpdates());
-            aboutBtnRow.add(checkUpdateButton, BorderLayout.WEST);
+            JButton exportDiagnosticsButton = new JButton("导出诊断报告");
+            exportDiagnosticsButton.addActionListener(e ->
+                    DshDiagnosticReport.export(project, root));
+            aboutBtnRow.add(checkUpdateButton);
+            aboutBtnRow.add(exportDiagnosticsButton);
             about.add(aboutBtnRow, ac);
             ac.gridwidth = 1;
 
@@ -494,14 +517,14 @@ public final class DshSettingsConfigurable implements Configurable {
     private static JBLabel buildRuntimeHint() {
         return new JBLabel(
                 "<html><div style='width:520px'>" +
-                        "插件包不再内置 dsh（保持约 115KB）。<b>首次启动会自动下载</b>当前平台的运行时包（约 41MB），校验后解包安装，无需预装 npx 大包。" +
-                        "下载与解包只在首次发生（约几十秒，之后自动复用）。<br>" +
+                        "插件包不内置 dsh（约 180 KB）。<b>首次启动会自动下载</b>当前平台的运行时包（体积随 dsh 版本变化，约 40~270 MB，以实际下载提示为准），校验后解包安装，无需预装 npx 大包。" +
+                        "下载与解包只在首次发生（通常几分钟，之后自动复用）。<br>" +
                         "<b>运行时来源</b> —— " +
                         "<b>自动</b>：优先用已下载（热更新）的运行时，下载不到（无网络 / 发布渠道无本平台包）时回退系统 dsh；" +
-                        "<b>仅系统 dsh</b>：保持旧行为，用 <code>npx --yes @deepseek-ai/dsh</code> 启动。<br>" +
+                        "<b>仅系统 dsh</b>：用 <code>npx</code> 启动显式钉版本的系统 dsh（兼容本机 Node）。<br>" +
                         "<b>运行时位置</b> —— 企业安全软件（DLP）会按路径范围做透明加密：" +
                         "在用户目录里写一个小文件要 ~85 毫秒，而系统临时目录被排除在外。" +
-                        "1.8 万个文件因此相差约 <b>27 分钟 vs 6 秒</b>，所以 Windows 默认放临时目录；" +
+                        "当前版本解包后有数万个文件（0.2.1-rc.5 为 48,246 个），在用户目录里可能要几十分钟、临时目录通常几十秒，所以 Windows 默认放临时目录；" +
                         "若担心临时目录被系统清理，或所在环境禁止从临时目录执行程序，可改为用户目录。<br>" +
                         "dsh 运行时与 npx 都依赖本机安装的 <b>Node.js "
                         + DshStudioConstants.MIN_NODE_VERSION
@@ -823,6 +846,8 @@ public final class DshSettingsConfigurable implements Configurable {
                 || autoStartCheckBox.isSelected() != state.autoStartServer
                 || embeddedCheckBox.isSelected() != state.useEmbeddedBrowser
                 || keepProcessCheckBox.isSelected() != state.keepDshRunningAfterProjectClose
+                || approveFileChangesCheckBox.isSelected() != state.approveFileChanges
+                || notifyOnTaskCompletionCheckBox.isSelected() != state.notifyOnTaskCompletion
                 || !((DshUiTheme) themeCombo.getSelectedItem()).id.equals(state.uiTheme);
     }
 
@@ -855,6 +880,8 @@ public final class DshSettingsConfigurable implements Configurable {
         state.autoStartServer = autoStartCheckBox.isSelected();
         state.useEmbeddedBrowser = embeddedCheckBox.isSelected();
         state.keepDshRunningAfterProjectClose = keepProcessCheckBox.isSelected();
+        state.approveFileChanges = approveFileChangesCheckBox.isSelected();
+        state.notifyOnTaskCompletion = notifyOnTaskCompletionCheckBox.isSelected();
         state.uiTheme = ((DshUiTheme) themeCombo.getSelectedItem()).id;
 
         refreshEffectiveAddress();
@@ -878,6 +905,8 @@ public final class DshSettingsConfigurable implements Configurable {
         autoStartCheckBox.setSelected(state.autoStartServer);
         embeddedCheckBox.setSelected(state.useEmbeddedBrowser);
         keepProcessCheckBox.setSelected(state.keepDshRunningAfterProjectClose);
+        approveFileChangesCheckBox.setSelected(state.approveFileChanges);
+        notifyOnTaskCompletionCheckBox.setSelected(state.notifyOnTaskCompletion);
         themeCombo.setSelectedItem(DshUiTheme.fromId(state.uiTheme));
         testResultLabel.setText("");
         testResultLabel.setHorizontalAlignment(SwingConstants.LEFT);

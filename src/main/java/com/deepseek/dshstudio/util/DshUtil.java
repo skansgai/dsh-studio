@@ -766,7 +766,7 @@ public final class DshUtil {
     }
 
     /**
-     * npm 上 {@code @deepseek-ai/dsh} 的最新版本（npx --yes 默认拉取的正是它）。
+     * npm 上 {@code @deepseek-ai/dsh} 的 latest dist-tag 版本（用于设置页展示，非系统回退实际启动的版本）。
      * 网络不可达或解析失败返回 null。
      */
     @Nullable
@@ -852,6 +852,12 @@ public final class DshUtil {
     /** HTTP GET，返回响应体文本；非 2xx 或任何异常返回 null。 */
     @Nullable
     public static String httpGetText(String url, int timeoutMs) {
+        return httpGetText(url, timeoutMs, "application/json");
+    }
+
+    /** HTTP GET（自定义 Accept，例如 npm 的精简元数据）；非 2xx 或任何异常返回 null。 */
+    @Nullable
+    public static String httpGetText(String url, int timeoutMs, @NotNull String accept) {
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
@@ -859,7 +865,7 @@ public final class DshUtil {
             connection.setReadTimeout(timeoutMs);
             connection.setRequestMethod("GET");
             connection.setInstanceFollowRedirects(true);
-            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("Accept", accept);
             connection.setRequestProperty("User-Agent", "DshStudio-UpdateCheck");
             int code = connection.getResponseCode();
             if (code < 200 || code >= 300) {

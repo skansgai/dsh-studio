@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 /**
@@ -61,9 +62,34 @@ public final class DshRuntimeUpdater {
     /** 下载与解包的中间产物前缀；以点开头，所以不会被当成已安装的版本目录。 */
     private static final String TEMP_PREFIX = ".incoming-";
 
-    private static final int CONNECT_TIMEOUT_MS = 15_000;
-    private static final int READ_TIMEOUT_MS = 60_000;
+    private static final int CONNECT_TIMEOUT_MS = 45_000;
+    private static final int READ_TIMEOUT_MS = 120_000;
     private static final int COPY_BUFFER = 1 << 16;
+
+    /**
+     * 官方 GitHub 资产下载失败时的国内加速回退前缀。官方通道始终优先；
+     * 只有官方连接超时 / 网络不可达时才依次尝试，避免把第三方服务变成默认依赖。
+     * 2026-12-29 实测对 runtime-meta-win32-x64.txt 直连可用（1.3~5.5s）。
+     */
+    private static final List<String> MIRROR_PREFIXES = List.of(
+            "https://gh-proxy.com/",
+            "https://cdn.gh-proxy.com/",
+            "https://ghproxy.net/"
+    );
+    private static final String GITHUB_RELEASE_PREFIX = "https://github.com/";
+
+    /** 候选下载顺序：官方在前，镜像仅作回退；非 github.com 资产不套镜像。 */
+    @NotNull
+    static List<String> mirrorUrls(@NotNull String officialUrl) {
+        List<String> urls = new ArrayList<>();
+        urls.add(officialUrl);
+        if (officialUrl.startsWith(GITHUB_RELEASE_PREFIX)) {
+            for (String prefix : MIRROR_PREFIXES) {
+                urls.add(prefix + officialUrl);
+            }
+        }
+        return urls;
+    }
 
     public static DshRuntimeUpdater getInstance() {
         return ApplicationManager.getApplication().getService(DshRuntimeUpdater.class);
@@ -128,7 +154,7 @@ public final class DshRuntimeUpdater {
         String zipName = String.format(ZIP_ASSET, target);
         String metaName = String.format(META_ASSET, target);
 
-        UpdateInfo best = null;
+        List<UpdateInfo> candidates = new ArrayList<>();
         for (JsonElement element : releases) {
             JsonObject release = element.getAsJsonObject();
             String tag = str(release, "tag_name");
@@ -159,9 +185,18 @@ public final class DshRuntimeUpdater {
             if (zipUrl == null || zipUrl.isEmpty() || metaUrl == null || metaUrl.isEmpty()) {
                 continue;
             }
-            if (best == null || DshUtil.compareVersion(best.dshVersion, version) < 0) {
-                best = new UpdateInfo(version, tag, zipUrl, metaUrl, zipBytes,
-                        str(release, "html_url"), null);
+            candidates.add(new UpdateInfo(version, tag, zipUrl, metaUrl, zipBytes,
+                    str(release, "html_url"), null));
+        }
+        candidates.sort((a, b) -> DshUtil.compareVersion(b.dshVersion, a.dshVersion));
+        // 新版 dsh 对 Node 的要求在涨（0.2.2 起 >=24.9.0，0.3.0 起 ^24.22.3）。
+        // 跳过本机 Node 跑不了的运行时，否则下载成功也启动不了；找不到兼容版本时
+        // 返回 null，由 prepare 回退系统 dsh。
+        UpdateInfo best = null;
+        for (UpdateInfo candidate : candidates) {
+            if (isCompatibleWithLocalNode(candidate.dshVersion)) {
+                best = candidate;
+                break;
             }
         }
         if (best == null) {
@@ -176,6 +211,137 @@ public final class DshRuntimeUpdater {
         }
         return new UpdateInfo(best.dshVersion, best.tag, best.zipUrl, best.metaUrl,
                 best.zipBytes, best.pageUrl, current);
+    }
+
+    /** 缓存系统 dsh 的 Node 感知选版结果；"" 表示已查询但无可用版本。 */
+    private static volatile String cachedSystemDshVersion;
+
+    /**
+     * 为系统 dsh（npx）回退挑出本机 Node 能跑的最高 rc 版本。
+     * <p>
+     * 一次拉取 npm 精简元数据（corgi，约 400 KB），只考虑 {@code -rc.} 正式候选版且不低于
+     * {@code 0.2.1-rc.5}（更旧版本的浮动依赖已发生漂移，如 0.1.2-rc.1 的 cordis-plugin-include）。
+     * 找不到或网络异常返回 {@code null}，由 {@link DshRuntimeManager#SYSTEM_DSH_PACKAGE} 兜底。
+     */
+    @Nullable
+    static String pickCompatibleSystemDshVersion() {
+        String cached = cachedSystemDshVersion;
+        if (cached != null) {
+            return cached.isEmpty() ? null : cached;
+        }
+        String json = DshUtil.httpGetText("https://registry.npmjs.org/@deepseek-ai/dsh",
+                8_000, "application/vnd.npm.install-v1+json");
+        String best = json == null || json.isEmpty()
+                ? null : selectSystemDshVersion(json, DshUtil.detectNodeVersion());
+        cachedSystemDshVersion = best == null ? "" : best;
+        return best;
+    }
+
+    /** 从 npm 精简元数据和本机 Node 版本里挑出最高兼容 rc 版本；纯函数，便于测试。 */
+    @Nullable
+    static String selectSystemDshVersion(@NotNull String json, @Nullable String node) {
+        try {
+            JsonObject versions = JsonParser.parseString(json).getAsJsonObject()
+                    .getAsJsonObject("versions");
+            String best = null;
+            for (Map.Entry<String, JsonElement> e : versions.entrySet()) {
+                String v = e.getKey();
+                if (!v.contains("-rc.")) continue;
+                if (DshUtil.compareVersion(v, DshRuntimeManager.SYSTEM_DSH_PACKAGE) < 0) continue;
+                if (node != null && !nodeSatisfies(enginesNodeOf(e.getValue().getAsJsonObject()), node)) {
+                    continue;
+                }
+                if (best == null || DshUtil.compareVersion(v, best) > 0) best = v;
+            }
+            return best;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    @Nullable
+    private static String enginesNodeOf(@NotNull JsonObject versionObj) {
+        JsonElement e = versionObj.get("engines");
+        if (e == null || !e.isJsonObject()) return null;
+        JsonElement n = e.getAsJsonObject().get("node");
+        return n != null && n.isJsonPrimitive() ? n.getAsString() : null;
+    }
+
+    /**
+     * 判断某个 dsh 版本的 engines.node 是否被本机 Node 满足。
+     * 查不到元数据时保守返回 false，避免下载一个跑不起来的包。
+     */
+    static boolean isCompatibleWithLocalNode(@NotNull String dshVersion) {
+        String node = DshUtil.detectNodeVersion();
+        if (node == null) {
+            return true;
+        }
+        String json = DshUtil.httpGetText(
+                "https://registry.npmjs.org/@deepseek-ai/dsh/" + dshVersion, 10_000);
+        if (json == null || json.isEmpty()) {
+            return false;
+        }
+        String engines = null;
+        try {
+            JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
+            JsonElement e = obj.get("engines");
+            if (e != null && e.isJsonObject()) {
+                JsonElement n = e.getAsJsonObject().get("node");
+                if (n != null && n.isJsonPrimitive()) {
+                    engines = n.getAsString();
+                }
+            }
+        } catch (Exception ignored) {
+            return false;
+        }
+        return nodeSatisfies(engines, node);
+    }
+
+    /** 解析 engines.node 常见的 || / >= / > / ^ / ~ / 精确版本 形式。 */
+    static boolean nodeSatisfies(@Nullable String range, @NotNull String node) {
+        if (range == null || range.trim().isEmpty()) {
+            return true;
+        }
+        for (String alternative : range.split("\\|\\|")) {
+            boolean ok = true;
+            for (String part : alternative.trim().split("\\s+")) {
+                if (!nodeTokenSatisfies(part.trim(), node)) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean nodeTokenSatisfies(@NotNull String token, @NotNull String node) {
+        if (token.isEmpty()) {
+            return true;
+        }
+        String op = "=";
+        String ver = token;
+        if (token.startsWith(">=")) { op = ">="; ver = token.substring(2); }
+        else if (token.startsWith("<=")) { op = "<="; ver = token.substring(2); }
+        else if (token.startsWith(">")) { op = ">"; ver = token.substring(1); }
+        else if (token.startsWith("<")) { op = "<"; ver = token.substring(1); }
+        else if (token.startsWith("^") || token.startsWith("~")) { op = "^"; ver = token.substring(1); }
+        int cmp = DshUtil.compareVersion(node, ver);
+        return switch (op) {
+            case ">=" -> cmp >= 0;
+            case ">" -> cmp > 0;
+            case "<=" -> cmp <= 0;
+            case "<" -> cmp < 0;
+            case "^" -> cmp >= 0 && majorOf(node).equals(majorOf(ver));
+            default -> cmp == 0;
+        };
+    }
+
+    private static String majorOf(@NotNull String version) {
+        int dot = version.indexOf('.');
+        return dot < 0 ? version : version.substring(0, dot);
     }
 
     /** 当前实际会用到的那份运行时的版本号；解析不出来时为 {@code null}。 */
@@ -240,12 +406,12 @@ public final class DshRuntimeUpdater {
             if (indicator != null) {
                 indicator.setText("正在下载运行时元数据…");
             }
-            download(info.metaUrl, meta, 0, 0, indicator);
+            downloadWithFallback(info.metaUrl, meta, 0, 0, indicator);
 
             if (indicator != null) {
                 indicator.setText("正在下载 dsh 运行时 " + info.dshVersion + "（" + info.humanSize() + "）…");
             }
-            download(info.zipUrl, zip, info.zipBytes, 0, indicator);
+            downloadWithFallback(info.zipUrl, zip, info.zipBytes, 0, indicator);
 
             String stamp = metaString(meta, "stamp");
             String actual = sha256Prefix(zip);
@@ -262,9 +428,7 @@ public final class DshRuntimeUpdater {
             // 否则会把脏树改名成正式版本目录，而它可能缺文件。
             DshRuntimeManager.deleteRecursivelyQuietly(staging);
             Files.createDirectories(staging);
-            try (InputStream in = Files.newInputStream(zip)) {
-                DshRuntimeManager.extractZip(in, staging, metaInt(meta, "entries"), indicator);
-            }
+            DshRuntimeManager.extractZipWithNode(zip, staging, metaInt(meta, "entries"), indicator);
             // 解包后走统一自检：入口存在、不是 DLP 密文、是合法 UTF-8、以 #! 开头
             DshRuntimeManager.verifyExtractedTree(staging);
             Files.writeString(staging.resolve(DshRuntimeManager.UNPACK_MARKER), actual,
@@ -357,6 +521,26 @@ public final class DshRuntimeUpdater {
      * 「下载 → 校验 → 解包」整条链路跑完，不必在测试里起一个监听端口 —— 端口在 CI、
      * 沙箱和开发机上都不一定绑得上，那会让测试变成间歇性失败。
      */
+    /** 官方通道优先；失败时按 {@link #mirrorUrls} 依次回退，清掉残片后从头重试。 */
+    private static void downloadWithFallback(@NotNull String url, @NotNull Path dest,
+                                             long expectedBytes, long alreadyDone,
+                                             @Nullable ProgressIndicator indicator)
+            throws IOException {
+        IOException last = null;
+        for (String candidate : mirrorUrls(url)) {
+            try {
+                download(candidate, dest, expectedBytes, alreadyDone, indicator);
+                return;
+            } catch (ProcessCanceledException e) {
+                throw e;
+            } catch (IOException e) {
+                last = e;
+                Files.deleteIfExists(dest);
+            }
+        }
+        throw last != null ? last : new IOException("下载失败：" + url);
+    }
+
     private static void download(@NotNull String url, @NotNull Path dest, long expectedBytes,
                                  long alreadyDone, @Nullable ProgressIndicator indicator)
             throws IOException {

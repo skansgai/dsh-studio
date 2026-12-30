@@ -108,6 +108,24 @@ public final class DshSettingsState implements PersistentStateComponent<DshSetti
     public boolean keepDshRunningAfterProjectClose = false;
 
     /**
+     * 修改文件前是否在 IDE 原生 Diff 中确认（0.3.7+）。
+     * <p>
+     * 通过 {@code dsh web --patch} 注入本地 Cordis 插件，在 {@code tools/pre-execute} 最外层拦截
+     * write / edit / apply_patch / str_replace_editor，请 IDE 展示 before/after 原生 diff 并等待
+     * 允许一次 / 仅应用左侧 / 拒绝；超时或通道异常一律 fail-closed 拒绝。
+     * 只对<b>本插件拉起的</b> dsh 进程生效，需重启服务器后生效。默认开启。
+     */
+    public boolean approveFileChanges = true;
+
+    /**
+     * 长任务在后台完成时是否发送 IDE 通知（0.3.9+）。
+     * <p>
+     * 每 3 秒轮询一次 {@code session.list}：某个会话从 running 变为 idle 且运行时长超过
+     * 15 秒时，发一条不抢焦点的 IDE 通知；正在看 Harness 页面时不打扰。默认开启。
+     */
+    public boolean notifyOnTaskCompletion = true;
+
+    /**
      * 旧版（0.3.2 及更早）把服务器配置存在应用级，升级后需要搬到项目级一次。
      * 本标记保证只搬一次，落到升级后第一个打开的项目上。
      */
@@ -140,6 +158,8 @@ public final class DshSettingsState implements PersistentStateComponent<DshSetti
         this.backgroundImageOpacity = state.backgroundImageOpacity;
         this.serverAuthToken = state.serverAuthToken == null ? "" : state.serverAuthToken;
         this.keepDshRunningAfterProjectClose = state.keepDshRunningAfterProjectClose;
+        this.approveFileChanges = state.approveFileChanges;
+        this.notifyOnTaskCompletion = state.notifyOnTaskCompletion;
         this.legacyServerSettingsMigrated = state.legacyServerSettingsMigrated;
     }
 

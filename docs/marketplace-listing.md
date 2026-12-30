@@ -19,13 +19,13 @@ Quick Start
 
 1. Install: Settings -> Plugins -> Marketplace, search "DeepSeek Harness", install and restart the IDE.
 2. Open: click the blue hexagon icon on the right tool-window bar, or go to Tools -> DeepSeek Harness.
-3. Connect: it auto-connects if a dsh web server is already running (default http://127.0.0.1:3080). If not, click the Start (play) button — this requires Node.js 18+ and installs DeepSeek Harness automatically on first run.
+3. Connect: it auto-connects if a dsh web server is already running (default http://127.0.0.1:3080). If not, click the Start (play) button — this requires Node.js 22.19.0+ and installs DeepSeek Harness automatically on first run.
 4. Configure the model: inside the Harness UI open Settings -> Models and add your API key (e.g. a DeepSeek API key).
 5. Go: create a session, pick a model, and start chatting / coding.
 
 Everyday controls: Start / Stop server (toolbar), Refresh (page), Server Log tab (troubleshooting), Settings -> Tools -> DeepSeek Harness (IDE theme, port, working directory, DSH_HOME). Background image & opacity are set inside the Harness web UI (Settings -> 通用设置).
 
-Requirements: Android Studio 2023.1+ / IntelliJ IDEA 2023.1+; Node.js 18+ for the automatic server start.
+Requirements: Android Studio 2023.1+ / IntelliJ IDEA 2023.1+; Node.js 22.19.0+ for the automatic server start.
 ```
 
 ### 中文
@@ -35,13 +35,13 @@ Requirements: Android Studio 2023.1+ / IntelliJ IDEA 2023.1+; Node.js 18+ for th
 
 1. 安装：Settings -> Plugins -> Marketplace 搜索 "DeepSeek Harness"，安装后重启 IDE。
 2. 打开：点击右侧工具窗口栏的蓝色六边形图标，或 Tools -> DeepSeek Harness。
-3. 连接：若本机已运行 dsh web（默认 http://127.0.0.1:3080）会自动连接；否则点击 ▶ 启动（需 Node.js 18+，首次运行会自动安装 DeepSeek Harness）。
+3. 连接：若本机已运行 dsh web（默认 http://127.0.0.1:3080）会自动连接；否则点击 ▶ 启动（需 Node.js 22.19.0+，首次运行会自动安装 DeepSeek Harness）。
 4. 配置模型：在 Harness 界面 Settings -> Models 填入你的 API Key（如 DeepSeek 官方 Key）。
 5. 开用：新建会话、选择模型，开始对话/写代码。
 
 常用功能：▶ 启动 / ⏹ 停止服务器（顶部工具栏）、↻ 刷新页面、Server Log 标签页查看日志、Settings -> Tools -> DeepSeek Harness 配置主题/端口/工作目录/DSH_HOME；背景图与透明度在 Harness 网页「通用设置」内设置。
 
-环境要求：Android Studio 2023.1+ / IntelliJ IDEA 2023.1+；自动启动服务器需 Node.js 18+。
+环境要求：Android Studio 2023.1+ / IntelliJ IDEA 2023.1+；自动启动服务器需 Node.js 22.19.0+。
 ```
 
 ---
@@ -70,7 +70,7 @@ Open the **DeepSeek Harness** web UI right inside **Android Studio** / **Intelli
 
 1. **Install**: Settings → Plugins → Marketplace, search "DeepSeek Harness", install and restart the IDE.
 2. **Open**: click the blue hexagon icon on the right tool-window bar, or go to **Tools → DeepSeek Harness**.
-3. **Connect**: it auto-connects if a `dsh web` server is already running (default http://127.0.0.1:3080). If not, click ▶ to start one — this requires Node.js 18+ and installs DeepSeek Harness automatically on first run.
+3. **Connect**: it auto-connects if a `dsh web` server is already running (default http://127.0.0.1:3080). If not, click ▶ to start one — this requires Node.js 22.19.0+ and installs DeepSeek Harness automatically on first run.
 4. **Configure the model**: inside the Harness UI open **Settings → Models** and add your API key (e.g. a DeepSeek API key).
 5. **Go**: create a session, pick a model, and start chatting / coding.
 
@@ -81,7 +81,7 @@ Open the **DeepSeek Harness** web UI right inside **Android Studio** / **Intelli
 - Server Log tab for troubleshooting
 - Settings → Tools → DeepSeek Harness: theme, port, working directory, DSH_HOME
 
-**Requirements**: Android Studio 2023.1+ / IntelliJ IDEA 2023.1+; Node.js 18+ is needed only for the automatic server start.
+**Requirements**: Android Studio 2023.1+ / IntelliJ IDEA 2023.1+; Node.js 22.19.0+ is needed only for the automatic server start.
 
 DeepSeek Harness is DeepSeek's open-source coding agent framework; this plugin is just an IDE entry point for it.
 ```
@@ -108,7 +108,7 @@ DeepSeek Harness is DeepSeek's open-source coding agent framework; this plugin i
 
 1. **安装**：Settings → Plugins → Marketplace 搜索 "DeepSeek Harness"，安装后重启 IDE。
 2. **打开**：点击右侧工具窗口栏的蓝色六边形图标，或 **Tools → DeepSeek Harness**。
-3. **连接**：若本机已运行 `dsh web`（默认 http://127.0.0.1:3080）会自动连接；否则点 ▶ 启动（需 Node.js 18+，首次运行自动安装 DeepSeek Harness）。
+3. **连接**：若本机已运行 `dsh web`（默认 http://127.0.0.1:3080）会自动连接；否则点 ▶ 启动（需 Node.js 22.19.0+，首次运行自动安装 DeepSeek Harness）。
 4. **配置模型**：在 Harness 界面 **Settings → Models** 填入你的 API Key（如 DeepSeek 官方 Key）。
 5. **开用**：新建会话、选择模型，开始对话/写代码。
 
@@ -119,7 +119,7 @@ DeepSeek Harness is DeepSeek's open-source coding agent framework; this plugin i
 - Server Log 标签页查看日志
 - Settings → Tools → DeepSeek Harness：主题、端口、工作目录、DSH_HOME
 
-**环境要求**：Android Studio 2023.1+ / IntelliJ IDEA 2023.1+；仅自动启动服务器时需要 Node.js 18+。
+**环境要求**：Android Studio 2023.1+ / IntelliJ IDEA 2023.1+；仅自动启动服务器时需要 Node.js 22.19.0+。
 
 DeepSeek Harness 是 DeepSeek 的开源编码智能体框架；本插件只是它的 IDE 入口。
 ```

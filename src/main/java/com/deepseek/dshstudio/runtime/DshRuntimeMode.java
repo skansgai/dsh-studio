@@ -17,7 +17,7 @@ public enum DshRuntimeMode {
      */
     AUTO("auto", "自动（优先已下载运行时）"),
 
-    /** 仅系统 dsh：保持插件 0.3.x 以前的行为，用 {@code npx --yes @deepseek-ai/dsh} 启动。 */
+    /** 仅系统 dsh：用 {@code npx --yes @deepseek-ai/dsh@<显式版本>} 启动（见 {@link DshRuntimeManager#SYSTEM_DSH_PACKAGE}）。 */
     SYSTEM("system", "仅系统 dsh（npx）");
 
     public final String id;

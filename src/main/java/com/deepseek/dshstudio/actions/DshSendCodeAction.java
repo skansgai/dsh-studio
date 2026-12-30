@@ -110,7 +110,7 @@ public class DshSendCodeAction extends AnAction {
                         notifyError(project, "服务器未就绪",
                                 "DeepSeek Harness 服务器在 " + (DshStudioConstants.API_WAIT_SERVER_MS / 1000)
                                         + " 秒内未启动完成。请打开工具窗口查看 Server Log，"
-                                        + "确认 Node.js 18+ 已安装、端口未被占用。");
+                                        + "确认 Node.js " + DshStudioConstants.MIN_NODE_VERSION + "+ 已安装、端口未被占用。");
                         return;
                     }
                     indicator.setText("提交到 Harness 会话…");

@@ -23,7 +23,7 @@ public final class DshStudioConstants {
      * <p>
      * 展开结果由设置里的「运行时来源」决定：
      * 已下载运行时 → {@code node <运行时>/node_modules/@deepseek-ai/dsh/lib/bin.js}；
-     * 系统 dsh → {@code npx --yes @deepseek-ai/dsh}。
+     * 系统 dsh → {@code npx --yes @deepseek-ai/dsh@<显式版本>}（不能省略版本，见 DshRuntimeManager）。
      * 写成占位符而不是写死 npx，是为了让用户在自定义模板里也能享受已下载运行时。
      */
     public static final String DSH_PLACEHOLDER = "{dsh}";
@@ -43,8 +43,12 @@ public final class DshStudioConstants {
     /** 默认健康检查轮询间隔（毫秒）。 */
     public static final int HEALTH_POLL_MS = 2000;
 
-    /** 启动服务器后等待其可用的最大时长（毫秒）。 */
-    public static final int START_WATCHDOG_MS = 90_000;
+    /**
+     * 启动服务器后等待其可用的最大时长（毫秒）。
+     * 首次走系统 npx 回退时 npm 需要冷下载 dsh 及依赖，实测耗时约 140s，
+     * 90s 会把仍在下载中的进程误判为失败；放宽到 240s（进程不会被提前结束）。
+     */
+    public static final int START_WATCHDOG_MS = 240_000;
 
     /** 日志缓冲区上限（字符），超出后保留尾部。 */
     public static final int LOG_CAP_CHARS = 200_000;
@@ -60,8 +64,8 @@ public final class DshStudioConstants {
     /** API 调用超时（毫秒）。 */
     public static final int API_TIMEOUT_MS = 8000;
 
-    /** 等待服务器就绪的最长时间（毫秒），用于"发送代码"前确保服务器可用。 */
-    public static final int API_WAIT_SERVER_MS = 90_000;
+    /** 等待服务器就绪的最长时间（毫秒），用于"发送代码"前确保服务器可用（与启动看门狗一致）。 */
+    public static final int API_WAIT_SERVER_MS = START_WATCHDOG_MS;
 
     /** headless 一次性任务的默认命令模板；支持 {dsh} {task} {workdir} {dshHome}。 */
     public static final String DEFAULT_HEADLESS_COMMAND =

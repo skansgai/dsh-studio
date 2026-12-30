@@ -4,6 +4,10 @@ import com.deepseek.dshstudio.actions.OpenInBrowserAction;
 import com.deepseek.dshstudio.actions.RefreshAction;
 import com.deepseek.dshstudio.actions.StartServerAction;
 import com.deepseek.dshstudio.actions.StopServerAction;
+import com.deepseek.dshstudio.DshStudioConstants;
+import com.deepseek.dshstudio.approval.DshApprovalRequest;
+import com.deepseek.dshstudio.approval.DshIdeApprovalServer;
+import com.deepseek.dshstudio.diagnostics.DshDiagnosticReport;
 import com.deepseek.dshstudio.settings.DshSettingsState;
 import com.deepseek.dshstudio.settings.DshUiTheme;
 import com.deepseek.dshstudio.server.DshServerListener;
@@ -18,8 +22,13 @@ import com.intellij.openapi.actionSystem.ActionToolbar;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.actionSystem.Separator;
 import com.intellij.openapi.application.PathManager;
+import com.intellij.notification.NotificationType;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.text.StringUtil;
+import com.intellij.openapi.wm.ToolWindow;
+import com.intellij.openapi.wm.ToolWindowManager;
+import com.intellij.ui.content.Content;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBLabel;
@@ -70,7 +79,7 @@ public final class DshToolWindowPanel extends JBPanel<DshToolWindowPanel> implem
     private static final String OVERLAY_SCRIPT;
     static {
         String loaded = "";
-        // 资源名优先用 .js.txt：本机企业 DLP（E-SafeNet）会按扩展名把 .js 就地加密，
+        // 资源名优先用 .js.txt：本机企业 DLP会按扩展名把 .js 就地加密，
         // 仓库里的 overlay.js 一旦变成密文，注入到网页的就是乱码（0.3.3 起一直是这个状态）。
         // 换 .txt 扩展名可以绕开，内容仍是 JS；旧名保留兼容。
         for (String path : new String[]{"/dsh/overlay.js.txt", "/dsh/overlay.js"}) {
@@ -95,6 +104,8 @@ public final class DshToolWindowPanel extends JBPanel<DshToolWindowPanel> implem
     private final ImageBackdropPanel emptyStatePanel = new ImageBackdropPanel(0.35f);
     private final ImageBackdropPanel statusBarPanel = new ImageBackdropPanel(0.45f);
     private final JBTabbedPane tabs = new JBTabbedPane();
+    private @Nullable DshApprovalPanel approvalPanel;
+    private volatile @Nullable DshIdeApprovalServer boundApprovalServer;
 
     private final Timer healthTimer;
     private final MessageBusConnection connection;
@@ -166,6 +177,7 @@ public final class DshToolWindowPanel extends JBPanel<DshToolWindowPanel> implem
         this.healthTimer = new Timer(Math.max(500, settings.healthPollMs), e -> tick());
         this.healthTimer.start();
 
+        syncApprovalHandler();
         manager.probeAsync();
         if (settings.autoStartServer) {
             manager.startServer();
@@ -206,7 +218,18 @@ public final class DshToolWindowPanel extends JBPanel<DshToolWindowPanel> implem
         JScrollPane logScroll = new JScrollPane(logArea);
         logArea.setEditable(false);
         logArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        tabs.addTab("Server Log", logScroll);
+        JPanel logTab = new JPanel(new BorderLayout());
+        JPanel logButtonRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 2));
+        JButton exportButton = new JButton("导出诊断报告");
+        exportButton.setToolTipText("汇总环境、运行时、端口与最近日志（自动脱敏 token），保存为单个文本文件");
+        exportButton.addActionListener(e -> DshDiagnosticReport.export(project, this));
+        logButtonRow.add(exportButton);
+        logTab.add(logButtonRow, BorderLayout.NORTH);
+        logTab.add(logScroll, BorderLayout.CENTER);
+        tabs.addTab("Server Log", logTab);
+        approvalPanel = new DshApprovalPanel(project,
+                () -> tabs.setSelectedComponent(approvalPanel));
+        tabs.addTab("文件审批", approvalPanel);
         return tabs;
     }
 
@@ -288,11 +311,104 @@ public final class DshToolWindowPanel extends JBPanel<DshToolWindowPanel> implem
 
     // ── 运行逻辑 ──────────────────────────────────────────────────────────
 
+    /** 审批服务随 dsh 进程重建；发现实例变化时自动把 UI 回调绑到当前服务。 */
+    private void syncApprovalHandler() {
+        DshIdeApprovalServer server = manager.getApprovalServer();
+        if (server == boundApprovalServer) return;
+        boundApprovalServer = server;
+        if (server == null || approvalPanel == null) return;
+        DshApprovalPanel panel = approvalPanel;
+        server.setUiHandler(new DshIdeApprovalServer.UiHandler() {
+            @Override
+            public void show(@org.jetbrains.annotations.NotNull DshApprovalRequest request,
+                             @org.jetbrains.annotations.NotNull java.util.function.Consumer<String> onDecide) {
+                panel.show(request, onDecide);
+                if (!DshToolWindowPanel.this.isApprovalTabVisible()) {
+                    String path = request.preview != null ? request.preview.path : "";
+                    DshIdeNotifications.notify(project,
+                            "Harness 请求确认文件改动",
+                            StringUtil.escapeXmlEntities(request.toolName + " → " + path),
+                            NotificationType.INFORMATION,
+                            "查看差异",
+                            () -> DshIdeNotifications.openApprovalTab(project));
+                }
+            }
+
+            @Override
+            public void closeIfPending() {
+                panel.closeIfPending();
+            }
+        });
+    }
+
+    // ── 标签页切换（供通知动作调用） ───────────────────────────────────────
+
+    /** 切到 Harness（内嵌浏览器）标签页。 */
+    public void selectHarnessTab() {
+        if (tabs.getTabCount() > 0) {
+            tabs.setSelectedIndex(0);
+        }
+    }
+
+    /** 切到「文件审批」标签页。 */
+    public void selectApprovalTab() {
+        if (approvalPanel != null) {
+            tabs.setSelectedComponent(approvalPanel);
+        }
+    }
+
+    /** 「文件审批」标签页当前是否正展示给用户（工具窗口可见且选中该页）。 */
+    public boolean isApprovalTabVisible() {
+        return approvalPanel != null
+                && tabs.getSelectedComponent() == approvalPanel
+                && isToolWindowVisible();
+    }
+
+    /** Harness 标签页当前是否正展示给用户。 */
+    public boolean isHarnessTabShown() {
+        return tabs.getTabCount() > 0
+                && tabs.getSelectedIndex() == 0
+                && isToolWindowVisible();
+    }
+
+    private boolean isToolWindowVisible() {
+        ToolWindow toolWindow = ToolWindowManager.getInstance(project)
+                .getToolWindow(DshStudioConstants.TOOL_WINDOW_ID);
+        return toolWindow != null && toolWindow.isVisible();
+    }
+
+    /** 按项目查找已创建的工具窗口面板（工具窗口从未打开过时为 null）。 */
+    @Nullable
+    public static DshToolWindowPanel find(@NotNull Project project) {
+        ToolWindow toolWindow = ToolWindowManager.getInstance(project)
+                .getToolWindow(DshStudioConstants.TOOL_WINDOW_ID);
+        if (toolWindow == null) {
+            return null;
+        }
+        for (Content content : toolWindow.getContentManager().getContents()) {
+            JComponent component = content.getComponent();
+            if (component instanceof DshToolWindowPanel) {
+                return (DshToolWindowPanel) component;
+            }
+        }
+        return null;
+    }
+
+    /** 用户此刻是否正看着 Harness 页面（工具窗口可见且选中第一个标签页）。 */
+    public static boolean isHarnessTabVisible(@NotNull Project project) {
+        if (project.isDisposed()) {
+            return false;
+        }
+        DshToolWindowPanel panel = find(project);
+        return panel != null && panel.isHarnessTabShown();
+    }
+
     private void tick() {
         if (disposed || project.isDisposed()) {
             healthTimer.stop();
             return;
         }
+        syncApprovalHandler();
         manager.probeAsync();
         updateStatus();
         updateViewCard();
@@ -636,6 +752,8 @@ public final class DshToolWindowPanel extends JBPanel<DshToolWindowPanel> implem
         disposed = true;
         healthTimer.stop();
         connection.disconnect();
+        DshIdeApprovalServer server = boundApprovalServer;
+        if (server != null) server.setUiHandler(null);
         if (embeddedEnabled && browser != null) {
             DshJcefSupport.dispose(browser);
         }

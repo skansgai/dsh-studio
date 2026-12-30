@@ -11,7 +11,7 @@ DeepSeek Harness 是 DeepSeek 的开源编码智能体框架；`dsh web` 会在�
 ## 功能
 
 - **内嵌浏览器工具窗口**（基于 JCEF）：工具窗口内直接显示 Harness Web 界面，实时查看对话、工具调用与产物。
-- **一键启动 / 停止服务器**：工具栏 ▶ / ⏹ 按钮，通过 `npx` 拉起 `dsh web`（可自定义命令模板），停止时自动结束整个进程树。
+- **一键启动 / 停止服务器**：工具栏 ▶ / ⏹ 按钮，自动下载当前平台的 dsh 运行时并拉起 `dsh web`（也可切换系统 dsh 或自定义命令模板），停止时自动结束整个进程树。
 - **状态检测**：定时健康探测，状态栏以颜色指示（绿=已连接 / 橙=启动中 / 红=失败 / 灰=未启动）；已存在外部运行的实例时会自动识别并直接连接（如：Harness 已在你终端里运行时）。
 - **服务器日志面板**：实时展示 `dsh web` 的 stdout/stderr，方便排查启动失败、端口占用等问题。
 - **系统浏览器打开**：工具栏按钮可在默认浏览器中打开同一地址。
@@ -26,7 +26,7 @@ DeepSeek Harness 是 DeepSeek 的开源编码智能体框架；`dsh web` 会在�
 ## 兼容性
 
 - Android Studio 2023.1+（platform 231+）或 IntelliJ IDEA 2023.1+；不设上限，兼容后续版本。
-- 自动启动服务器需要本机安装 **Node.js 18+**（使用 `npx`）。
+- 自动启动服务器需要本机安装 **Node.js 22.19.0 或更高**；插件会自动选择与本机 Node 兼容的 dsh 版本（较新的 dsh 要求 Node 24+）。
 - 内嵌浏览器需要 IDE 启用 JCEF（现代版本默认开启；若不可用，插件会自动回退为“在系统浏览器打开”）。
 
 ## 安装
@@ -44,7 +44,7 @@ DeepSeek Harness 是 DeepSeek 的开源编码智能体框架；`dsh web` 会在�
 ### 快速开始（三步）
 
 1. **打开**：`Tools → DeepSeek Harness`，或点击右侧工具窗口栏的蓝色六边形图标。
-2. **连接/启动**：若本机已运行 `dsh web`（默认 `http://127.0.0.1:3080`）会自动连接；否则点工具栏 **▶** 自动启动（需 Node.js 18+，首次运行会自动安装 DeepSeek Harness）。
+2. **连接/启动**：若本机已运行 `dsh web`（默认 `http://127.0.0.1:3080`）会自动连接；否则点工具栏 **▶** 自动启动（需 Node.js 22.19.0+，首次运行会自动下载当前平台的 dsh 运行时，约 160~270 MB）。
 3. **配置模型并开用**：在 Harness 界面 `Settings → Models` 填入 API Key（如 DeepSeek 官方 Key），新建会话、选模型，开始对话/写代码。
 
 | 操作 | 说明 |
@@ -59,7 +59,7 @@ DeepSeek Harness 是 DeepSeek 的开源编码智能体框架；`dsh web` 会在�
 
 ### 0.2.0 新功能使用方式
 
-- **发送代码到 Harness**：在编辑器里选中一段代码（不选中则发送整个文件），右键 → `DeepSeek Harness → Send Code to Harness…`。弹窗里可编辑附带给 agent 的指令，点 OK 后插件会确保服务器在运行、把代码作为 prompt 提交到 Harness 会话，并自动打开工具窗口。插件**不再内置 dsh 运行时**（插件包保持约 167 KB），首次使用会**下载当前平台的运行时包**（约 41 MB，来自本仓库的 GitHub Releases），校验 sha256 后再原子解包到本地（Windows 解压到系统临时目录，macOS / Linux 解压到 `~/.dshstudio/runtime`），**不需要预装 `npx` 大包**；通常几秒到几十秒，期间状态栏显示“启动中”属正常。之后可以在 `Settings → Tools → DeepSeek Harness` 里检查 dsh 的新版本并按需下载（只下当前平台，约 41 MB）。
+- **发送代码到 Harness**：在编辑器里选中一段代码（不选中则发送整个文件），右键 → `DeepSeek Harness → Send Code to Harness…`。弹窗里可编辑附带给 agent 的指令，点 OK 后插件会确保服务器在运行、把代码作为 prompt 提交到 Harness 会话，并自动打开工具窗口。插件**不再内置 dsh 运行时**（插件包约 180 KB），首次使用会**下载当前平台的运行时包**（体积随 dsh 版本变化，当前约 40~270 MB，来自本仓库的 GitHub Releases），校验 sha256 后再原子解包到本地（Windows 解压到系统临时目录，macOS / Linux 解压到 `~/.dshstudio/runtime`），**不需要预装 `npx` 大包**；通常需要几分钟，期间状态栏显示“启动中”属正常。之后可以在 `Settings → Tools → DeepSeek Harness` 里检查 dsh 的新版本并按需下载（只下当前平台，约 40~270 MB）。
 
 ### 0.3.0 新功能使用方式
 
@@ -97,19 +97,24 @@ DeepSeek Harness 是 DeepSeek 的开源编码智能体框架；`dsh web` 会在�
 |---|---|---|
 | 服务器地址 | `http://127.0.0.1:3080` | 连接 / 打开的 Harness 地址 |
 | 自动启动端口 | `3080` | 自动启动时传给 `--port` 的端口 |
-| 启动命令模板 | 见下 | 留空使用默认模板；支持占位符 `{host} {port} {workdir} {dshHome}` |
+| 启动命令模板 | 见下 | 留空使用默认模板；支持占位符 `{dsh} {host} {port} {workdir} {dshHome}` |
+| 运行时来源 | `auto` | `auto`：优先用已下载运行时，不可用时回退系统 dsh；`system`：仅用系统 dsh（npx 显式钉版本） |
+| 运行时位置 | `auto` | Windows 默认系统临时目录、其余默认用户目录；可选 `temp` / `home`（DLP 环境务必用临时目录） |
 | 工作目录 | 当前项目目录 | 作为 Harness 的 workspace 根目录（`dsh web` 的运行目录） |
-| DSH_HOME | `~/.dsh` | 留空则用默认（也可用环境变量覆盖） |
+| DSH_HOME | 留空（自动） | 留空则由插件设为运行时根目录下的 `.dsh`（Windows 默认 `%TEMP%/dshstudio-runtime/.dsh`），规避透明加密与锁超时 |
 | 自动启动服务器 | 开 | 打开工具窗口时若服务器未运行则自动启动 |
+| 项目关闭后保留服务器进程 | 关 | 默认项目一关就结束本项目拉起的 dsh 进程 |
 | 使用内嵌浏览器 | 开 | 关闭后仅提供系统浏览器打开（JCEF 不可用时自动回退） |
 
 默认启动命令模板：
 
 ```text
-npx --yes @deepseek-ai/dsh web --host {host} --port {port}
+{dsh} web --host {host} --port {port} --no-open
 ```
 
-首次启动时 `dsh` 会自动初始化 `web` profile（数据存放在 `~/.dsh`），之后启动即秒连。
+`{dsh}` 由插件按「运行时来源」展开：已下载运行时 → `node <运行时>/node_modules/@deepseek-ai/dsh/lib/bin.js`；系统 dsh → `npx --yes @deepseek-ai/dsh@0.2.1-rc.5`（显式钉版本 —— npm 上该包全部是预发布版，裸包名会让 npx 报 `ETARGET`）。自定义模板请保留 `{dsh}`，不要写裸 `@deepseek-ai/dsh`。
+
+首次启动时 `dsh` 会自动初始化 `web` profile，之后启动即秒连。
 
 ## 构建
 
@@ -123,7 +128,7 @@ gradlew.bat buildPlugin
 ./gradlew buildPlugin
 ```
 
-产物：`build/distributions/dsh-studio-0.2.0.zip`（未签名）/ `dsh-studio-0.2.0-signed.zip`（已签名，上传市场用这个）。
+产物：`build/distributions/dsh-studio-<版本号>.zip`（未签名）/ `dsh-studio-<版本号>-signed.zip`（已签名，上传市场用这个）。
 
 ### 构建目标选择
 
@@ -157,7 +162,7 @@ gradlew.bat test           # 单元测试（DshUtil 纯逻辑）
 
 ### 关于 IntelliJ Gradle Plugin 版本
 
-本项目使用 **IntelliJ Platform Gradle Plugin 2.18.1**（官方 2.x 线），构建目标为 IntelliJ Community 2024.2.3，兼容 231+ 平台（含 Android Studio 2023.1+ 与 IDEA 2023.1+）。2.x 要求 Gradle 9.0.0+，仓库自带 wrapper 已升级到 Gradle 9.7.1（国内可改用腾讯云镜像加速下载）。
+本项目使用 **IntelliJ Platform Gradle Plugin 2.18.1**（官方 2.x 线），构建目标为 IntelliJ Community 2024.2.3，兼容 231+ 平台（含 Android Studio 2023.1+ 与 IDEA 2023.1+）。2.x 要求 Gradle 9.0.0+，仓库自带 wrapper 已升级到 Gradle 9.7.1（国内可改用华为云镜像加速下载）。
 
 插件描述符 `plugin.xml` 已直接声明 `since-build="231"`，不依赖 Gradle 注入；如需面向更高平台，修改 `build.gradle.kts` 里的版本与 `pluginConfiguration.ideaVersion.sinceBuild` 即可。
 
@@ -172,7 +177,7 @@ gradlew.bat test           # 单元测试（DshUtil 纯逻辑）
 
 - **启动失败 / 状态红色**：打开 “Server Log” 标签页查看 `dsh web` 输出；插件也会弹出通知提示。常见原因：Node.js 未安装（点击 ▶ 时会直接弹窗提示并给出下载地址）、端口被占用（可改“自动启动端口”）、`npx` 不在 PATH、网络原因导致首次下载 dsh 运行时包失败。
 - **提示“无法停止外部服务器”**：当前地址上的实例不是你通过本插件启动的（比如 Harness 已在终端里运行）。直接在对应终端停止即可。
-- **多个项目同时自动启动**：同一端口只允许一个实例；建议只在一个项目里启用“自动启动”，或为不同项目配置不同端口。
+- **多个项目同时自动启动**：每个项目各跑各的 dsh 进程、各用各的端口（优先复用本项目上次端口，被占用会自动改用空闲端口），配置与会话互不覆盖；想连接已有实例，在设置里填「服务器地址」即可切到手动模式。
 - **连接局域网 / 远程实例**：把“服务器地址”改为目标地址即可连接；若 Harness 服务端未把该来源加入受信列表（`--trusted-host`），界面中的 `/api` 调用可能被拒绝，需在启动 Harness 时配置。
 
 ## 目录结构

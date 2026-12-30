@@ -31,7 +31,7 @@
 <ol>
   <li><b>Install</b>: Settings &rarr; Plugins &rarr; Marketplace, search "DeepSeek Harness", install and restart the IDE.</li>
   <li><b>Open</b>: click the blue hexagon icon on the right tool-window bar, or go to <b>Tools &rarr; DeepSeek Harness</b>.</li>
-  <li><b>Connect</b>: click <b>&#9654;</b> to start a <code>dsh web</code> server for this project (default port 3080; if it is taken by another project the plugin picks a free port instead). This requires Node.js 18+ and installs DeepSeek Harness automatically on first run. To attach to a server you started yourself, put its URL into <b>Settings &rarr; Tools &rarr; DeepSeek Harness</b>.</li>
+  <li><b>Connect</b>: click <b>&#9654;</b> to start a <code>dsh web</code> server for this project (default port 3080; if it is taken by another project the plugin picks a free port instead). This requires Node.js 22.19.0+ and downloads the matching dsh runtime automatically on first run (newer dsh releases require Node 24+). To attach to a server you started yourself, put its URL into <b>Settings &rarr; Tools &rarr; DeepSeek Harness</b>.</li>
   <li><b>Configure the model</b>: inside the Harness UI open <b>Settings &rarr; Models</b> and add your API key (e.g. a DeepSeek API key).</li>
   <li><b>Go</b>: create a session, pick a model, and start chatting / coding.</li>
 </ol>
@@ -42,7 +42,7 @@
   <li><b>Harness web UI &rarr; 通用设置</b>: background image &amp; overlay opacity (0.3.0).</li>
 </ul>
 
-<p>Requirements: Android Studio 2023.1+ / IntelliJ IDEA 2023.1+; Node.js 18+ is needed only for the automatic server start.</p>
+<p>Requirements: Android Studio 2023.1+ / IntelliJ IDEA 2023.1+; Node.js 22.19.0+ is needed only for the automatic server start.</p>
 <p>DeepSeek Harness is DeepSeek's open-source coding agent framework; this plugin is just an IDE entry point for it.</p>
 ]]></description>
 
@@ -106,6 +106,11 @@
                     class="com.deepseek.dshstudio.actions.DshHeadlessTaskAction"
                     text="Run Headless Task…"
                     description="Run a one-shot dsh task without the web UI"/>
+            <separator/>
+            <action id="DshStudio.ExportDiagnostics"
+                    class="com.deepseek.dshstudio.actions.DshExportDiagnosticsAction"
+                    text="Export Diagnostic Report…"
+                    description="Export IDE / runtime / server log diagnostics with auth tokens redacted"/>
         </group>
     </actions>
 </idea-plugin>

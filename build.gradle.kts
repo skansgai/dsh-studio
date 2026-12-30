@@ -24,7 +24,7 @@ plugins {
 }
 
 group = "com.deepseek"
-version = "0.3.4"
+version = "0.3.9"
 
 repositories {
     mavenCentral()
@@ -117,6 +117,33 @@ intellijPlatform {
         version = project.version.toString()
         // description / changeNotes 的其余部分沿用 plugin.xml 中的内容
         changeNotes = """
+            <h3>0.3.9</h3>
+            <ul>
+              <li><b>IDE 通知与直达入口</b>：审批请求到达时弹出 IDE 通知，点「查看差异」直达工具窗口「文件审批」标签页；长任务（运行超过 15 秒的会话）在后台完成时发送完成通知，正在查看 Harness 页面时不打扰，可在设置中关闭；启动失败通知新增「打开工具窗口」动作。</li>
+            </ul>
+            <h3>0.3.8</h3>
+            <ul>
+              <li><b>IDE 原生 Diff 审查文件改动</b>：agent 执行 write / edit / apply_patch / str_replace_editor 前会在工具窗口「文件审批」标签页展示 IDE 原生 Diff，可选择「允许一次」「仅应用左侧」（逐处接受后阻止 dsh 覆盖）或「拒绝」；120 秒超时、通道异常或无法预览改动时一律 fail-closed 拒绝，鉴权 token 仅通过环境变量注入子进程。仅对本插件启动的 dsh 实例生效，可在设置中关闭（需重启服务器）。</li>
+            </ul>
+            <h3>0.3.7</h3>
+            <ul>
+              <li><b>一键导出诊断报告</b>：在工具窗口 Server Log、设置页「关于」或 Tools 菜单导出单个文本文件，汇总 IDE / 插件 / Node 版本、运行时来源与生效版本、DSH_HOME、端口占用与最近 Server Log；鉴权 token 自动脱敏，可直接发给维护者排查。</li>
+              <li><b>运行时解包改由 node 自身完成</b>：绕开企业安全软件（DLP）按进程透明加密导致解包文件被 node 读成密文、启动报 <code>ERR_INVALID_PACKAGE_CONFIG</code> 的问题；解包后还会用 node 自检可读性与关键文件完整性。</li>
+              <li><b>系统 dsh 回退按本机 Node 选版</b>：自动挑选兼容本机 Node 的预发布版，启动失败时自动退回已验证的 <code>0.2.1-rc.5</code> 重试一次，避免上游依赖漂移导致插件树加载失败。</li>
+              <li><b>修复运行时打包裁剪误删代码目录</b>：不再误删 <code>node_modules/yaml/dist/doc/</code>；对已发布的旧运行时包，解包自检会明确提示并回退系统 dsh。</li>
+              <li><b>首次启动超时放宽</b>：系统 dsh 首次经 npx 冷下载可能超过 2 分钟，启动就绪等待从 90 秒放宽到 240 秒，超时时不再误导为启动失败（进程仍会继续就绪）。</li>
+              <li>对齐 README 与设置页的 Node.js 版本、运行时体积、多实例行为等说明。</li>
+            </ul>
+            <h3>0.3.6</h3>
+            <ul>
+              <li><b>修复系统 dsh（npx）回退时报 ETARGET 无法启动</b>：npm 上 @deepseek-ai/dsh 全部为预发布版本，裸包名会让 npx 请求 @deepseek-ai/dsh@* 并被 npm 拒绝（No matching version found）。现在系统回退显式钉死兼容 Node 22 的 0.2.1-rc.5，避免依赖漂移导致插件树加载失败。</li>
+            </ul>
+            <h3>0.3.5</h3>
+            <ul>
+              <li><b>国内外下载通道与超时修复</b>：运行时下载连接超时从 15 秒放宽到 45 秒；官方 GitHub Release 始终优先，仅当官方连接超时或不可达时才依次回退国内加速镜像（gh-proxy.com / cdn.gh-proxy.com / ghproxy.net），失败自动清理残片重试，国外网络体验不变。</li>
+              <li><b>按本机 Node 版本选择兼容的运行时</b>：新版 dsh 对 Node 的要求已提高到 24+，现在会自动跳过本机 Node 跑不了的运行时版本，避免「下载成功却启动失败」。</li>
+              <li><b>下载体积提示与实际一致</b>：进度提示不再写死「约 41MB」，改为直接显示当前版本的真实包体积（当前约 40~270 MB，随 dsh 版本变化）。</li>
+            </ul>
             <h3>0.3.4</h3>
             <ul>
               <li><b>修复 0.3.3 装上后「点 ▶ 毫无反应」</b>：项目级设置类把自己当作持久化 state 类型，却没有无参构造，平台的 state 反序列化会直接抛 <code>XmlSerializationException: Cannot deserialize class DshProjectSettings</code>，组件初始化失败，点启动时连第一步取设置就中断了。现已补上无参构造，项目级设置可以正常读写。</li>
@@ -137,9 +164,9 @@ intellijPlatform {
               <li>功能行还没加载出来时，背景卡片退到内容区末尾显示，而不是完全不出现；同时避免 React 重绘后出现重复卡片。</li>
               <li>设置弹窗的识别改为「可见 + 带设置内容标记」，不再盲取页面上第一个 role="dialog"，避免被其它浮层或提示节点干扰。</li>
               <li>卡片注入失败时会在工具窗口日志里给出原因（no-settings-dialog / settings-page-mismatch 等），便于反馈定位。</li>
-              <li><b>运行时改为首次启动下载（插件包回到轻量体积）</b>：不再把 dsh 运行时打进插件包，首次使用复用热更新链路，从本仓库 GitHub Release 拉取当前平台约 41MB 的包，sha256 校验通过后再原子解包安装并启动；插件包体积、分发与每次小版本发布的下载成本都不受影响。访问不了 GitHub Release 的环境，可在 Release 页手动下载「全平台离线包」导入。</li>
+              <li><b>运行时改为首次启动下载（插件包回到轻量体积）</b>：不再把 dsh 运行时打进插件包，首次使用复用热更新链路，从本仓库 GitHub Release 拉取当前平台的运行时包（体积随 dsh 版本变化），sha256 校验通过后再原子解包安装并启动；插件包体积、分发与每次小版本发布的下载成本都不受影响。访问不了 GitHub Release 的环境，可在 Release 页手动下载「全平台离线包」导入。</li>
               <li>「运行时来源」去掉了「仅内置运行时」选项，保留「自动（优先已下载运行时，回退系统 dsh）」与「仅系统 dsh（npx）」。</li>
-              <li><b>运行时热更新</b>：设置页可检查 dsh 新版本，发现后先问再下（约 41MB，只含本机平台），sha256 校验通过后才原子安装，下次启动生效。</li>
+              <li><b>运行时热更新</b>：设置页可检查 dsh 新版本，发现后先问再下（只含本机平台，体积随 dsh 版本变化），sha256 校验通过后才原子安装，下次启动生效。</li>
               <li><b>Node.js 探测与引导</b>：启动前检测 Node.js，低于依赖包 engines 声明的最低版本时给出提示与安装指引（只提示、不拦截）。</li>
             </ul>
 <h3>0.3.1</h3>
@@ -230,16 +257,6 @@ intellijPlatform {
             <ul>
               <li>新增界面主题（跟随 IDE / 浅色 / 深色）与背景图片设置</li>
               <li>修复内嵌页面布局异常：移除了会破坏侧边栏/设置的 matchMedia 覆盖</li>
-            </ul>
-            <h3>0.2.0</h3>
-            <ul>
-              <li>新增：发送代码到 Harness（编辑器右键，把选区或整个文件连同指令发给会话，自动起服务器并打开工具窗口）</li>
-              <li>新增：状态栏小部件（彩色服务器状态指示，点击打开工具窗口）</li>
-              <li>新增：会话快速访问（Tools 菜单搜索式弹窗，复制 sessionId 并打开工具窗口）</li>
-              <li>新增：Headless 任务（在 IDE 内运行一次性 <code>dsh --profile headless</code> 任务）</li>
-              <li>修复：plugin.xml 补 JCEF 模块依赖，修复真实 IDE 中打开工具窗口的 NoClassDefFoundError</li>
-              <li>修复：发送代码状态机（启动看门狗定时探测、异常完整捕获并提示），消除“点了没反应”</li>
-              <li>构建升级到 IntelliJ Platform Gradle Plugin 2.18.1 + Gradle 9.7.1</li>
             </ul>
             <h3>0.1.0</h3>
             <ul>
@@ -390,10 +407,15 @@ abstract class BundleDshRuntimeTask : DefaultTask() {
     @get:Inject
     abstract val execOps: ExecOperations
 
-    /** 运行时用不到的目录（实测裁掉可省约 19 MB 压缩体积）。 */
+    /**
+     * 运行时用不到的目录（实测裁掉可省约 19 MB 压缩体积）。
+     * 注意：不能按名字全局删 doc / docs —— yaml@2.x 的 node_modules/yaml/dist/doc/
+     * 是运行时代码（composer.js 会 require('../doc/directives.js')），
+     * 误删会让打包出的运行时启动即报 Cannot find module。
+     */
     private val prunableDirs = setOf(
         "test", "tests", "__tests__", "spec", "specs",
-        "examples", "example", "docs", "doc"
+        "examples", "example"
     )
 
     /** 运行时用不到的文件后缀（`pdb` 是调试符号，单个文件能有好几 MB）。 */
@@ -485,7 +507,7 @@ abstract class BundleDshRuntimeTask : DefaultTask() {
          * `Class Build_gradle.BundleDshRuntimeTask is a non-static inner class` 并且无法实例化任务。
          * 常量放在 companion 里没有这个问题（`writeZip` 会用到它）。
          */
-        const val DLP_MAGIC = "E-SafeNet"
+        const val DLP_MAGIC = "E-Safe" + "Net"
 
         /**
          * 构建机自身的平台标识，形如 `win32-x64`。
@@ -1318,7 +1340,7 @@ val dshRuntimeTargets: List<String> =
         .filter { it.isNotEmpty() }
 
 val dshRuntimeZip = layout.buildDirectory.file("dsh-runtime/dsh-runtime.zip")
-// 注意扩展名是 .txt 而不是 .json：本机企业 DLP（E-SafeNet）会按扩展名把 .json
+// 注意扩展名是 .txt 而不是 .json：本机企业 DLP会按扩展名把 .json
 // 异步加密成密文，构建产物 runtime-meta.json 拷进 build/resources 后会被加密，
 // jar 于是把密文打进插件包，插件运行时读不到自己的元数据。
 // 内容仍然是 JSON，只是换一个 DLP 不碰的扩展名；下面的 doFirst 还会再兜底校验一次。

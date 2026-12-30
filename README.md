@@ -11,7 +11,7 @@ DeepSeek Harness is DeepSeek's open-source coding-agent framework; `dsh web` ser
 ## Features
 
 - **Embedded browser tool window** (JCEF): shows the Harness web UI directly, with live chat, tool calls and artifacts.
-- **One-click server start / stop**: ▶ / ⏹ toolbar buttons that launch `dsh web` via `npx` (customizable command template); stopping kills the whole process tree.
+- **One-click server start / stop**: ▶ / ⏹ toolbar buttons that download your platform's dsh runtime and launch `dsh web` (system dsh or a custom command template is also available); stopping kills the whole process tree.
 - **Status detection**: periodic health probes with a color-coded status bar (green=connected / orange=starting / red=failed / gray=stopped). An externally running instance (e.g. Harness started in your terminal) is detected automatically and connected directly.
 - **Server log panel**: live stdout/stderr from `dsh web` for troubleshooting startup failures, port conflicts, etc.
 - **Open in system browser**: opens the same URL in your default browser.
@@ -26,7 +26,7 @@ DeepSeek Harness is DeepSeek's open-source coding-agent framework; `dsh web` ser
 ## Compatibility
 
 - Android Studio 2023.1+ (platform 231+) or IntelliJ IDEA 2023.1+; no upper bound, future versions supported.
-- Automatic server start requires **Node.js 18+** (uses `npx`).
+- Automatic server start requires **Node.js 22.19.0 or newer**; the plugin picks a dsh runtime compatible with your local Node (newer dsh releases require Node 24+).
 - The embedded browser requires JCEF (enabled by default in modern versions; if unavailable the plugin falls back to opening in the system browser).
 
 ## Installation
@@ -44,7 +44,7 @@ DeepSeek Harness is DeepSeek's open-source coding-agent framework; `dsh web` ser
 ### Quick start (three steps)
 
 1. **Open**: `Tools → DeepSeek Harness`, or click the blue hexagon icon on the right tool-window bar.
-2. **Connect / start**: it auto-connects if `dsh web` is already running (default `http://127.0.0.1:3080`); otherwise click **▶** to start it (requires Node.js 18+; DeepSeek Harness is installed automatically on first run).
+2. **Connect / start**: it auto-connects if `dsh web` is already running (default `http://127.0.0.1:3080`); otherwise click **▶** to start it (requires Node.js 22.19.0+; your platform's dsh runtime, about 160–270 MB, is downloaded automatically on first run).
 3. **Configure the model and go**: add your API key in the Harness UI at `Settings → Models` (e.g. a DeepSeek API key), create a session, pick a model, and start chatting / coding.
 
 | Action | Description |
@@ -59,7 +59,7 @@ DeepSeek Harness is DeepSeek's open-source coding-agent framework; `dsh web` ser
 
 ### New features in 0.2.0
 
-- **Send code to Harness**: select code in the editor (or nothing to send the whole file), right-click → `DeepSeek Harness → Send Code to Harness…`. In the dialog you can edit the instruction sent to the agent; on OK the plugin ensures the server is running, submits the code as a prompt to a Harness session, and opens the tool window. The plugin **no longer bundles the dsh runtime** (the plugin archive stays around 167 KB), so on first use it **downloads your platform's runtime package** (≈41 MB, from this repository's GitHub Releases), verifies its sha256, and only then atomically unpacks it locally (into the system temp directory on Windows, `~/.dshstudio/runtime` on macOS/Linux) — **no pre-installed `npx` payload needed**. That usually takes seconds to tens of seconds; a "starting" status in the status bar during that time is normal. You can later check for and download newer dsh versions under `Settings → Tools → DeepSeek Harness` (only your own platform's package, ≈41 MB).
+- **Send code to Harness**: select code in the editor (or nothing to send the whole file), right-click → `DeepSeek Harness → Send Code to Harness…`. In the dialog you can edit the instruction sent to the agent; on OK the plugin ensures the server is running, submits the code as a prompt to a Harness session, and opens the tool window. The plugin **no longer bundles the dsh runtime** (the plugin archive stays around 180 KB), so on first use it **downloads your platform's runtime package** (about 40–270 MB depending on the dsh version, from this repository's GitHub Releases), verifies its sha256, and only then atomically unpacks it locally (into the system temp directory on Windows, `~/.dshstudio/runtime` on macOS/Linux) — **no pre-installed `npx` payload needed**. That usually takes a few minutes depending on your network; a "starting" status in the status bar during that time is normal. You can later check for and download newer dsh versions under `Settings → Tools → DeepSeek Harness` (only your own platform's package, about 40–270 MB depending on the dsh version).
 - **Status bar widget**: a DSH status control on the bottom-right status bar, initially "not connected". Click it to open the Harness tool window; it turns green ("running") once the server is ready.
 - **Recent sessions**: `Tools → DeepSeek Harness → Recent Harness Sessions…` opens the session list; picking one copies its sessionId to the clipboard and opens the tool window (note: the dsh web UI does not support session deep links yet, so we jump via "copy ID + open tool window").
 - **Headless tasks**: `Tools → DeepSeek Harness → Run Headless Task…` runs `dsh --profile headless "task"` in the background, output streamed to the Server Log.
@@ -86,19 +86,24 @@ The background image is configured **inside the dsh web UI's "通用设置"** (n
 |---|---|---|
 | Server URL | `http://127.0.0.1:3080` | Harness URL to connect / open |
 | Auto-start port | `3080` | Port passed to `--port` on auto-start |
-| Start command template | see below | Blank = default template; supports placeholders `{host} {port} {workdir} {dshHome}` |
+| Start command template | see below | Blank = default template; supports placeholders `{dsh} {host} {port} {workdir} {dshHome}` |
+| Runtime mode | `auto` | `auto`: prefer the downloaded runtime, fall back to system dsh if unavailable; `system`: system dsh only (pinned `npx` version) |
+| Runtime location | `auto` | Windows defaults to the system temp dir, others to the user home; also accepts `temp` / `home` (use temp on DLP-encrypted machines) |
 | Working directory | current project dir | Used as the Harness workspace root (`dsh web` run dir) |
-| DSH_HOME | `~/.dsh` | Blank = default (can also be overridden via env var) |
+| DSH_HOME | blank (auto) | When blank, the plugin uses `<runtime root>/.dsh` (Windows: `%TEMP%/dshstudio-runtime/.dsh`) to avoid transparent encryption and lock timeouts |
 | Auto-start server | on | Auto-start the server if not running when the tool window opens |
+| Keep server running after project close | off | By default, closing a project stops the dsh process started by that project |
 | Use embedded browser | on | Off = system browser only (falls back automatically when JCEF is unavailable) |
 
 Default start command template:
 
 ```text
-npx --yes @deepseek-ai/dsh web --host {host} --port {port}
+{dsh} web --host {host} --port {port} --no-open
 ```
 
-On first start, `dsh` auto-initializes the `web` profile (data in `~/.dsh`); later starts are instant.
+`{dsh}` expands according to **Runtime mode**: downloaded runtime → `node <runtime>/node_modules/@deepseek-ai/dsh/lib/bin.js`; system dsh → `npx --yes @deepseek-ai/dsh@0.2.1-rc.5` (explicitly pinned — every published `@deepseek-ai/dsh` version is a prerelease, so an unpinned `npx` fails with `ETARGET`). Keep `{dsh}` in custom templates instead of writing a bare `@deepseek-ai/dsh`.
+
+On first start, `dsh` auto-initializes the `web` profile; later starts are instant.
 
 ## Building
 
@@ -112,7 +117,7 @@ gradlew.bat buildPlugin
 ./gradlew buildPlugin
 ```
 
-Output: `build/distributions/dsh-studio-0.2.0.zip` (unsigned) / `dsh-studio-0.2.0-signed.zip` (signed; upload this one to the Marketplace).
+Output: `build/distributions/dsh-studio-<version>.zip` (unsigned) / `dsh-studio-<version>-signed.zip` (signed; upload this one to the Marketplace).
 
 ### Choosing the build target
 
@@ -146,7 +151,7 @@ gradlew.bat test           # unit tests (DshUtil pure logic)
 
 ### About the IntelliJ Gradle Plugin version
 
-This project uses **IntelliJ Platform Gradle Plugin 2.18.1** (the official 2.x line), building against IntelliJ Community 2024.2.3 and targeting 231+ platforms (Android Studio 2023.1+ and IDEA 2023.1+). The 2.x line requires Gradle 9.0.0+; the bundled wrapper has been upgraded to Gradle 9.7.1 (in China you can switch to the Tencent Cloud mirror to speed up the download).
+This project uses **IntelliJ Platform Gradle Plugin 2.18.1** (the official 2.x line), building against IntelliJ Community 2024.2.3 and targeting 231+ platforms (Android Studio 2023.1+ and IDEA 2023.1+). The 2.x line requires Gradle 9.0.0+; the bundled wrapper has been upgraded to Gradle 9.7.1 (in China you can switch to the Huawei Cloud mirror to speed up the download).
 
 The plugin descriptor `plugin.xml` already declares `since-build="231"` directly and does not rely on Gradle injection; to target a newer platform, change the version and `pluginConfiguration.ideaVersion.sinceBuild` in `build.gradle.kts`.
 
@@ -161,7 +166,7 @@ The embedded browser uses the IDE's built-in JCEF (JetBrains Chromium Embedded F
 
 - **Start failed / red status**: open the "Server Log" tab to see `dsh web` output; the plugin also shows a notification. Common causes: Node.js not installed (a balloon suggests installing it with a link), port occupied (change the auto-start port), `npx` not on PATH, or network issues while downloading the dsh runtime package on first run.
 - **"Cannot stop external server"**: the instance at the URL was not started by this plugin (e.g. Harness is running in a terminal). Stop it in that terminal.
-- **Multiple projects auto-starting**: only one instance can bind a port; enable auto-start in one project, or use different ports per project.
+- **Multiple projects auto-starting**: every project runs its own dsh process on its own port (reusing the project's last port, or picking a free one if taken); settings and sessions do not overwrite each other. Set Server URL to attach to an existing instance instead.
 - **LAN / remote instances**: point the server URL at the target address; if the Harness server does not trust that origin (`--trusted-host`), `/api` calls may be rejected — configure it when starting Harness.
 
 ## Project layout
