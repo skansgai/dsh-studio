@@ -24,7 +24,7 @@ plugins {
 }
 
 group = "com.deepseek"
-version = "0.3.9"
+version = "0.3.10"
 
 repositories {
     mavenCentral()
@@ -79,6 +79,15 @@ val ideLocalPath: String? = providers.gradleProperty("dsh.ide.localPath").orNull
     ?: if (autoDetectedAs.isDirectory) autoDetectedAs.absolutePath
     else findCachedIde(ideVersion)
 
+// dsh.ide.type 解析成 IntelliJPlatformType：主写法是类型码（IC / AI / IU …，见 IntelliJPlatformType.getCode()），
+// 同时兼容 gradle.properties 注释里早先写的 "android-studio"。CI 兼容性矩阵靠它切换目标 IDE。
+val ideTypeCode: String = providers.gradleProperty("dsh.ide.type").orElse("IC").get()
+val ideType: org.jetbrains.intellij.platform.gradle.IntelliJPlatformType =
+    when (ideTypeCode.lowercase()) {
+        "android-studio", "as" -> org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.AndroidStudio
+        else -> org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.fromCode(ideTypeCode)
+    }
+
 dependencies {
     intellijPlatform {
         if (ideLocalPath != null) {
@@ -86,7 +95,7 @@ dependencies {
             local(ideLocalPath)
         } else {
             create(
-                providers.gradleProperty("dsh.ide.type").orElse("IC"),
+                ideType,
                 providers.gradleProperty("dsh.ide.version").orElse("2024.2.3")
             )
         }
@@ -95,6 +104,10 @@ dependencies {
         // 而 buildPlugin 照常成功 —— 于是很容易以为「构建没问题」，
         // 到上传时才发现在市场上传不了签名包。
         zipSigner()
+        // IntelliJ Plugin Verifier CLI（verifyPlugin 依赖它）。和 zipSigner 一样必须显式声明：
+        // 不声明时 verifyPlugin 直接报 "IntelliJ Plugin Verifier executable not found"。
+        // 只在 verifyPlugin 任务解析它，其它任务（buildPlugin / test）不触发下载。
+        pluginVerifier()
     }
     testImplementation("junit:junit:4.13.2")
 }
@@ -117,6 +130,10 @@ intellijPlatform {
         version = project.version.toString()
         // description / changeNotes 的其余部分沿用 plugin.xml 中的内容
         changeNotes = """
+            <h3>0.3.10</h3>
+            <ul>
+              <li><b>背景图与设置卡片改由 dsh 官方插件机制渲染</b>：通过 dsh 客户端插件插槽（shell.overlay 与通用设置项）渲染背景浮层和「背景图 / 透明度」卡片，替代原先往网页注入 DOM 脚本与轮询找设置弹窗的做法，首次打开设置即出现、界面重绘不再丢失；旧注入方式保留为外部实例的兜底。</li>
+            </ul>
             <h3>0.3.9</h3>
             <ul>
               <li><b>IDE 通知与直达入口</b>：审批请求到达时弹出 IDE 通知，点「查看差异」直达工具窗口「文件审批」标签页；长任务（运行超过 15 秒的会话）在后台完成时发送完成通知，正在查看 Harness 页面时不打扰，可在设置中关闭；启动失败通知新增「打开工具窗口」动作。</li>
@@ -276,22 +293,55 @@ intellijPlatform {
     buildSearchableOptions = false
 
     pluginVerification {
-        // 只用本机已安装的 IDE 做验证（零下载，避免 1GB+ 的远程 IDE 下载卡住构建）：
-        //   Android Studio 2023.1 (AI-232) —— 市场扫描报 missing mandatory dependency 的最老版本
-        //   IntelliJ IDEA 2026.2.1         —— 用户真机版本
-        // 需要覆盖其它版本时，取消下面的注释（会触发 1GB+ 的远程 IDE 下载，本机网络很慢）：
-        //   create(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.IntellijIdeaCommunity, "2024.3.7.1")
-        //   create(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.IntellijIdeaCommunity, "2025.1.7.2")
+        // 兼容性矩阵由 CI 驱动（.github/workflows/plugin-compatibility.yml，说明见 docs/compatibility-matrix.md）：
+        //   ./gradlew verifyPlugin -Pdsh.verify.ides="IC:2023.3.8,IC:2024.2.6,AI:2024.2.1.12"
+        // 每项格式 "<IDE 类型码>:<版本>"（IC = IntelliJ IDEA Community，AI = Android Studio），
+        // 命中后由 Gradle 从 JetBrains 官方仓库/安装包入口下载对应 IDE（每个 1GB 上下）。
+        // 不传该属性时退回原行为：只校验本机 IDE（零下载，适合本机手动跑）。
+        val verifyIdes: List<String> = providers.gradleProperty("dsh.verify.ides").orNull
+            ?.split(',')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
         ides {
-            // 注：插件的 since-build 仍是 231（支持 2023.1+），但 pluginVerifier 1.410 自身
-            // 最低只支持 233，因此本机 Android Studio 2023.1 (AI-232) 不能作为验证目标。
-            // 默认用本机 IDE（ideLocalPath，通常是 ideaIC 2024.2.3）验证，零下载；
-            // 更老/更新版本的兼容性由 JetBrains 市场扫描覆盖。
-            val localIde: String? = ideLocalPath
-            if (localIde != null) {
-                local(localIde)
+            if (verifyIdes.isEmpty()) {
+                val localIde: String? = ideLocalPath
+                if (localIde != null) {
+                    local(localIde)
+                }
+            } else {
+                verifyIdes.forEach { spec ->
+                    val parts = spec.split(':', limit = 2)
+                    require(parts.size == 2) {
+                        "dsh.verify.ides 条目格式应为 <IDE 类型码>:<版本>，实际为: $spec"
+                    }
+                    create(
+                        org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.fromCode(parts[0]),
+                        parts[1],
+                    )
+                }
             }
         }
+        // 失败阈值：只让「装不上 / 缺依赖 / 不兼容」这类硬问题判红；
+        // 弃用 API、内部 API 等警告只进报告（先看报告，再决定是否收紧）。
+        failureLevel.set(
+            listOf(
+                org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask.FailureLevel.INVALID_PLUGIN,
+                org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask.FailureLevel.MISSING_DEPENDENCIES,
+                org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask.FailureLevel.NOT_DYNAMIC,
+                org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask.FailureLevel.COMPATIBILITY_PROBLEMS,
+            )
+        )
+        // 报告固定输出到 build/reports/pluginVerifier（CI 上传为 artifact + 写进 job summary）。
+        //   HTML：人读；MARKDOWN：贴 PR / summary；PLAIN：终端排错。
+        verificationReportsDirectory.set(layout.buildDirectory.dir("reports/pluginVerifier"))
+        verificationReportsFormats.set(
+            listOf(
+                org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask.VerificationReportsFormats.HTML,
+                org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask.VerificationReportsFormats.MARKDOWN,
+                org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask.VerificationReportsFormats.PLAIN,
+            )
+        )
     }
 
     signing {

@@ -10,6 +10,7 @@ import com.deepseek.dshstudio.settings.DshProjectSettings;
 import com.deepseek.dshstudio.settings.DshSettingsState;
 import com.deepseek.dshstudio.settings.DshSettingsTopics;
 import com.deepseek.dshstudio.ui.DshIdeNotifications;
+import com.deepseek.dshstudio.ui.DshUiPluginBridge;
 import com.deepseek.dshstudio.util.DshUtil;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationAction;
@@ -85,6 +86,12 @@ public final class DshServerManager implements Disposable {
     /** 与本项目 dsh 子进程绑定的 IDE 回环审批服务（仅启用文件改动确认时存在）。 */
     @Nullable
     private volatile DshIdeApprovalServer approvalServer;
+    /**
+     * 本次拉起的 dsh 是否成功注入了界面插件（{@code --patch} 的 {@code dsh-studio-ui}）。
+     * 为 true 时工具窗口只写数据种子（背景浮层 / 设置卡片由官方插槽渲染）；
+     * 为 false（外部实例、生成失败）时回退到旧版整段页面脚本注入。
+     */
+    private volatile boolean uiPluginActive;
     /** 长任务完成通知的轮询器（随本服务生命周期启停）。 */
     private final DshSessionCompletionWatcher completionWatcher;
 
@@ -328,6 +335,19 @@ public final class DshServerManager implements Disposable {
                 appendLog("[审批] 启用失败，本次未启用 IDE Diff 审查: " + e.getMessage() + "\n");
             }
         }
+        // 界面插件（背景浮层 + 通用设置卡片）走 dsh 官方客户端插槽，与审批开关无关
+        uiPluginActive = false;
+        if (isWebCommand(command)) {
+            try {
+                java.nio.file.Path uiPatch = DshUiPluginBridge.ensurePlugin();
+                effectiveCommand = DshIdeApprovalBridge.withApprovalPatch(
+                        effectiveCommand, uiPatch.toString());
+                uiPluginActive = true;
+                appendLog("[界面] 已启用 dsh 客户端插件渲染背景图与设置卡片。\n");
+            } catch (Exception e) {
+                appendLog("[界面] 客户端插件生成失败，回退到页面脚本注入: " + e.getMessage() + "\n");
+            }
+        }
         ProcessBuilder pb = new ProcessBuilder(effectiveCommand);
         pb.directory(new File(workdir));
         pb.redirectErrorStream(true);
@@ -409,6 +429,11 @@ public final class DshServerManager implements Disposable {
     @Nullable
     public DshIdeApprovalServer getApprovalServer() {
         return approvalServer;
+    }
+
+    /** 本次拉起的 dsh 是否成功注入了官方界面插件（背景图 / 设置卡片由插槽渲染）。 */
+    public boolean isUiPluginActive() {
+        return uiPluginActive;
     }
 
     private static boolean isWebCommand(@NotNull List<String> command) {
@@ -607,6 +632,7 @@ public final class DshServerManager implements Disposable {
         appendLog("[dsh] 正在停止服务器...\n");
         DshUtil.destroyProcessTree(p);
         process = null;
+        uiPluginActive = false;
         disposeApprovalServer();
         startAttempted = false;
         setState(ServerState.STOPPED);
@@ -801,6 +827,7 @@ public final class DshServerManager implements Disposable {
     public void dispose() {
         completionWatcher.stop();
         disposeApprovalServer();
+        uiPluginActive = false;
         Process p = process;
         process = null;
         if (p == null || !p.isAlive()) {

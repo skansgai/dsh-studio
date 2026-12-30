@@ -1,5 +1,11 @@
 # 更新日志 / Changelog
 
+## 0.3.10（2026-12-30）
+
+### 改进 / Improvements
+- **背景图与设置卡片改由 dsh 官方插件机制渲染 / Background layer and settings card rendered by the official dsh plugin mechanism**：新增随 dsh 启动注入的客户端插件（`--patch`），通过官方插槽 `shell.overlay` 渲染背景浮层、`settings.general.item` 在通用设置页渲染「背景图 / 透明度」卡片；不再往页面注入 DOM 脚本、不再轮询与监听 DOM 变化找设置弹窗，首次打开设置即出现、刷新与界面重绘不丢。背景图仍由插件端持久化，页面只接收数据种子，用户改动仍通过原有回传通道保存。仅对插件拉起的 dsh 实例生效；外部实例或插件生成失败时自动回退到原有页面脚本方式。
+  / A client plugin injected at dsh launch via `--patch` now renders the background layer through the official `shell.overlay` slot and the Background / Opacity card through `settings.general.item` in the General settings page. No DOM-script injection or polling for the settings dialog anymore, so the card shows on first open and survives re-renders and reloads. Persistence stays on the IDE side via the existing sync channel; applies only to dsh instances launched by the plugin, with automatic fallback to the legacy page script for external instances or failed generation.
+
 ## 0.3.9（2026-12-30）
 
 ### 新增功能 / New features

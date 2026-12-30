@@ -487,11 +487,36 @@ public final class DshToolWindowPanel extends JBPanel<DshToolWindowPanel> implem
      * 页面每次（含刷新后）加载都用它恢复，不再依赖 JCEF 的 localStorage 跨 reload 持久化。</p>
      */
     private void injectBackgroundOverlay() {
-        if (browser == null || OVERLAY_SCRIPT.isEmpty()) {
+        if (browser == null) {
             return;
         }
         DshSettingsState s = DshSettingsState.getInstance();
-        // 插件端权威值：本地路径转 data URI 注入；已是 data:image 则原样用。
+        String bg = backgroundDataUri(s);
+        int opacity = (int) Math.round(Math.max(0.0, Math.min(1.0, s.backgroundImageOpacity)) * 100);
+        if (manager.isUiPluginActive()) {
+            // 官方客户端插件（dsh-studio-ui）已随本次 dsh 启动注入：背景浮层与设置卡片由 React 插槽渲染，
+            // 这里只写「数据种子」并派发事件，不注入任何 DOM 脚本（首次打开设置即出现、重绘不丢）。
+            String seed = "window.__dshStudioSeedSeq=(window.__dshStudioSeedSeq||0)+1;"
+                    + "window.__dshStudioSeed={bg:\"" + escapeJs(bg)
+                    + "\",opacity:" + opacity + ",seq:window.__dshStudioSeedSeq};"
+                    + "try{window.dispatchEvent(new Event('dshstudio-seed'));}catch(e){}";
+            DshJcefSupport.executeJavaScript(browser, seed);
+            return;
+        }
+        if (OVERLAY_SCRIPT.isEmpty()) {
+            return;
+        }
+        // 旧版兜底（外部实例 / 插件生成失败）：整段页面脚本注入，轮询找设置弹窗并手写 DOM。
+        // bg 字段总是带上（空串 = 已清空），并把 applied 标记复位：
+        // 插件端是权威存储，每次注入都让页面按权威值恢复一次，之后 2s 轮询不再覆盖页面内的改动。
+        String restoreLine = "window.__dshRestore={bg:\"" + escapeJs(bg == null ? "" : bg)
+                + "\",opacity:" + opacity + "};window.__dshRestoreApplied=false;";
+        String script = OVERLAY_SCRIPT.replace("/*SEED*/", restoreLine);
+        DshJcefSupport.executeJavaScript(browser, script);
+    }
+
+    /** 插件端权威背景图：本地图片路径转 data URI（3MB 上限），已是 data:image 则原样用。 */
+    private static String backgroundDataUri(@NotNull DshSettingsState s) {
         String bg = s.backgroundImagePath;
         if (bg != null && !bg.isEmpty() && !bg.startsWith("data:image")) {
             File f = new File(bg.trim());
@@ -506,13 +531,7 @@ public final class DshToolWindowPanel extends JBPanel<DshToolWindowPanel> implem
                 bg = "";
             }
         }
-        int opacity = (int) Math.round(Math.max(0.0, Math.min(1.0, s.backgroundImageOpacity)) * 100);
-        // bg 字段总是带上（空串 = 已清空），并把 applied 标记复位：
-        // 插件端是权威存储，每次注入都让页面按权威值恢复一次，之后 2s 轮询不再覆盖页面内的改动。
-        String restoreLine = "window.__dshRestore={bg:\"" + escapeJs(bg == null ? "" : bg)
-                + "\",opacity:" + opacity + "};window.__dshRestoreApplied=false;";
-        String script = OVERLAY_SCRIPT.replace("/*SEED*/", restoreLine);
-        DshJcefSupport.executeJavaScript(browser, script);
+        return bg == null ? "" : bg;
     }
 
     /**
